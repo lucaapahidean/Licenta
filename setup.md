@@ -1,12 +1,10 @@
 # Two-VM Setup Guide: Kubernetes Registry Server & Client
 
-## Table of Contents
+**Table of Contents**
 1. Virtual Network Configuration
 2. Fedora K8s Server Setup (Kubernetes Cluster + Registry)
 3. Fedora K8s Clinet Setup
 4. Testing & Verification
-
----
 
 ## 1. Virtual Network Configuration
 
