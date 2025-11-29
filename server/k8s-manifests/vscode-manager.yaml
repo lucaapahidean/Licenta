@@ -17,7 +17,7 @@ metadata:
   name: vscode-manager-role
 rules:
 - apiGroups: [""]
-  resources: ["configmaps", "services", "persistentvolumeclaims", "pods", "secrets"]
+  resources: ["configmaps", "services", "persistentvolumeclaims", "pods", "pods/log", "secrets"]
   verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 - apiGroups: ["apps"]
   resources: ["deployments"]

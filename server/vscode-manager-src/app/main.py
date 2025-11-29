@@ -6,13 +6,14 @@ import uuid
 import os
 import logging
 import re
-from typing import Optional
+from typing import Optional, List
+from datetime import datetime, timezone
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="VS Code Server Manager", version="2.0.0")
+app = FastAPI(title="VS Code Server Manager", version="1.0.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -55,10 +56,38 @@ class VSCodeServerResponse(BaseModel):
     access_token: str
     status: str
 
+class InstanceSummary(BaseModel):
+    instance_id: str
+    user_id: str
+    created_at: str
+    status: str
+
+class InstanceDetail(BaseModel):
+    instance_id: str
+    user_id: str
+    url: str
+    access_token: str
+    status: str
+    pod_status: str
+    pod_name: Optional[str]
+    created_at: str
+
 def sanitize_name(name: str) -> str:
-    # python:3.11 -> python-3-11
     clean = re.sub(r'[^a-z0-9]', '-', name.lower())
     return clean.strip('-')
+
+def get_time_ago(creation_timestamp):
+    if not creation_timestamp:
+        return "Unknown"
+    now = datetime.now(timezone.utc)
+    diff = now - creation_timestamp
+    if diff.days > 0:
+        return f"{diff.days}d ago"
+    hours = diff.seconds // 3600
+    if hours > 0:
+        return f"{hours}h ago"
+    minutes = (diff.seconds % 3600) // 60
+    return f"{minutes}m ago"
 
 # --- Image Building Logic ---
 def create_build_job(base_image: str):
@@ -81,7 +110,6 @@ def create_build_job(base_image: str):
     RUN mkdir -p /root/.vscode
     """
 
-    # ConfigMap with Dockerfile
     cm_name = f"{job_name}-dockerfile"
     cm = client.V1ConfigMap(
         metadata=client.V1ObjectMeta(name=cm_name, labels={"app": "vscode-builder"}),
@@ -89,7 +117,6 @@ def create_build_job(base_image: str):
     )
     core_v1_api.create_namespaced_config_map(NAMESPACE, cm)
 
-    # Kaniko Job
     job = client.V1Job(
         metadata=client.V1ObjectMeta(name=job_name, labels={"app": "vscode-builder"}),
         spec=client.V1JobSpec(
@@ -156,20 +183,18 @@ def create_instance(request: VSCodeServerRequest):
     instance_id = f"{request.user_id}-{uuid.uuid4().hex[:6]}"
     token = uuid.uuid4().hex
     
-    ensure_pvc(f"{request.user_id}-workspace", request.storage_size, {"app": "vscode-server", "type": "workspace"})
+    ensure_pvc(f"{request.user_id}-workspace", request.storage_size, {"app": "vscode-server", "type": "workspace", "user": request.user_id})
     ensure_pvc(f"{instance_id}-data", "1Gi", {"app": "vscode-server", "instance": instance_id})
     
     safe_name = sanitize_name(request.base_image)
     image_to_run = f"{EXTERNAL_REGISTRY}/vscode-{safe_name}:latest"
 
-    # ConfigMap
     cm = client.V1ConfigMap(
         metadata=client.V1ObjectMeta(name=f"{instance_id}-config", labels={"instance": instance_id}),
         data={"TOKEN": token}
     )
     core_v1_api.create_namespaced_config_map(NAMESPACE, cm)
     
-    # Deployment
     cmd = [
         "code", "serve-web",
         "--accept-server-license-terms",
@@ -210,7 +235,6 @@ def create_instance(request: VSCodeServerRequest):
     )
     apps_v1_api.create_namespaced_deployment(NAMESPACE, deployment)
     
-    # Service
     svc = client.V1Service(
         metadata=client.V1ObjectMeta(name=f"{instance_id}-service", labels={"instance": instance_id}),
         spec=client.V1ServiceSpec(
@@ -221,7 +245,6 @@ def create_instance(request: VSCodeServerRequest):
     )
     core_v1_api.create_namespaced_service(NAMESPACE, svc)
     
-    # Ingress
     path = f"/instances/{instance_id}"
     ingress = client.V1Ingress(
         metadata=client.V1ObjectMeta(
@@ -263,6 +286,118 @@ def create_instance(request: VSCodeServerRequest):
         access_token=token,
         status="Created"
     )
+
+@app.get("/instances", response_model=List[InstanceSummary])
+def list_instances(user_id: Optional[str] = None):
+    label_selector = "app=vscode-server"
+    if user_id:
+        label_selector += f",user={user_id}"
+    
+    deployments = apps_v1_api.list_namespaced_deployment(NAMESPACE, label_selector=label_selector)
+    results = []
+    for dep in deployments.items:
+        meta = dep.metadata
+        status = "Running" if dep.spec.replicas > 0 else "Stopped"
+        if dep.status.ready_replicas != dep.spec.replicas:
+            status = "Unhealthy/Starting"
+
+        results.append(InstanceSummary(
+            instance_id=meta.labels.get("instance"),
+            user_id=meta.labels.get("user"),
+            created_at=get_time_ago(meta.creation_timestamp),
+            status=status
+        ))
+    return results
+
+@app.get("/instances/{instance_id}", response_model=InstanceDetail)
+def get_instance(instance_id: str):
+    try:
+        dep = apps_v1_api.read_namespaced_deployment(instance_id, NAMESPACE)
+    except client.exceptions.ApiException as e:
+        if e.status == 404:
+            raise HTTPException(status_code=404, detail="Instance not found")
+        raise e
+
+    user_id = dep.metadata.labels.get("user")
+
+    token = "unknown"
+    try:
+        cm = core_v1_api.read_namespaced_config_map(f"{instance_id}-config", NAMESPACE)
+        token = cm.data.get("TOKEN", "unknown")
+    except:
+        pass
+
+    pod_status = "Unknown"
+    pod_name = None
+    pods = core_v1_api.list_namespaced_pod(NAMESPACE, label_selector=f"instance={instance_id}")
+    if pods.items:
+        pod = pods.items[0]
+        pod_name = pod.metadata.name
+        pod_status = pod.status.phase
+
+    path = f"/instances/{instance_id}"
+    return InstanceDetail(
+        instance_id=instance_id,
+        user_id=user_id,
+        url=f"https://{BASE_DOMAIN}{path}?tkn={token}",
+        access_token=token,
+        status="Running" if dep.spec.replicas > 0 else "Stopped",
+        pod_status=pod_status,
+        pod_name=pod_name,
+        created_at=get_time_ago(dep.metadata.creation_timestamp)
+    )
+
+@app.delete("/instances/{instance_id}")
+def delete_instance(instance_id: str):
+    def delete_ignore_404(func, name, **kwargs):
+        try:
+            func(name, NAMESPACE, **kwargs)
+        except client.exceptions.ApiException as e:
+            if e.status != 404:
+                logger.warning(f"Error deleting {name}: {e}")
+
+    # 1. Cleanup Compute Resources
+    delete_ignore_404(networking_v1_api.delete_namespaced_ingress, f"{instance_id}-ingress")
+    delete_ignore_404(core_v1_api.delete_namespaced_service, f"{instance_id}-service")
+    delete_ignore_404(apps_v1_api.delete_namespaced_deployment, instance_id)
+    delete_ignore_404(core_v1_api.delete_namespaced_config_map, f"{instance_id}-config")
+
+    # 2. Cleanup Instance Data (Always)
+    delete_ignore_404(core_v1_api.delete_namespaced_persistent_volume_claim, f"{instance_id}-data")
+
+    return {"status": "Instance and local data deleted", "instance_id": instance_id}
+
+@app.delete("/workspaces/{user_id}")
+def delete_workspace(user_id: str):
+    # 1. Check for active instances
+    deployments = apps_v1_api.list_namespaced_deployment(NAMESPACE, label_selector=f"user={user_id}")
+    if len(deployments.items) > 0:
+        raise HTTPException(
+            status_code=409, 
+            detail=f"Cannot delete workspace. User {user_id} has {len(deployments.items)} active instance(s). Delete them first."
+        )
+
+    # 2. Delete Workspace PVC
+    try:
+        core_v1_api.delete_namespaced_persistent_volume_claim(f"{user_id}-workspace", NAMESPACE)
+        return {"status": "Workspace deleted", "user_id": user_id}
+    except client.exceptions.ApiException as e:
+        if e.status == 404:
+            raise HTTPException(status_code=404, detail="Workspace not found")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/instances/{instance_id}/logs")
+def get_instance_logs(instance_id: str, lines: int = 100):
+    pods = core_v1_api.list_namespaced_pod(NAMESPACE, label_selector=f"instance={instance_id}")
+    if not pods.items:
+        raise HTTPException(status_code=404, detail="No active pod found for instance")
+    
+    pod_name = pods.items[0].metadata.name
+    try:
+        logs = core_v1_api.read_namespaced_pod_log(pod_name, NAMESPACE, tail_lines=lines)
+        return {"instance_id": instance_id, "pod": pod_name, "logs": logs}
+    except client.exceptions.ApiException as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/health")
 def health():
