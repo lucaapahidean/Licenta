@@ -48,7 +48,8 @@ class ImageBuildRequest(BaseModel):
 class VSCodeServerRequest(BaseModel):
     user_id: str
     base_image: str
-    storage_size: Optional[str] = "2Gi"
+    storage_size: Optional[str] = "2Gi" # Size for Shared Storage
+    instance_storage_size: Optional[str] = "1Gi" # Size for Instance Workspace
 
 class VSCodeServerResponse(BaseModel):
     instance_id: str
@@ -107,7 +108,9 @@ def create_build_job(base_image: str):
         tar -xf vscode_cli.tar.gz -C /usr/bin/ && \
         rm vscode_cli.tar.gz && \
         chmod +x /usr/bin/code
-    RUN mkdir -p /root/.vscode
+    
+    # Create directories for mount points
+    RUN mkdir -p /root/workspace /root/shared
     """
 
     cm_name = f"{job_name}-dockerfile"
@@ -183,8 +186,19 @@ def create_instance(request: VSCodeServerRequest):
     instance_id = f"{request.user_id}-{uuid.uuid4().hex[:6]}"
     token = uuid.uuid4().hex
     
-    ensure_pvc(f"{request.user_id}-workspace", request.storage_size, {"app": "vscode-server", "type": "workspace", "user": request.user_id})
-    ensure_pvc(f"{instance_id}-data", "1Gi", {"app": "vscode-server", "instance": instance_id})
+    # Create PVCs with consistent naming
+    # 1. Shared Storage: {user_id}-shared
+    ensure_pvc(
+        f"{request.user_id}-shared", 
+        request.storage_size, 
+        {"app": "vscode-server", "type": "shared", "user": request.user_id}
+    )
+    # 2. Instance Workspace: {instance_id}-workspace
+    ensure_pvc(
+        f"{instance_id}-workspace", 
+        request.instance_storage_size, 
+        {"app": "vscode-server", "instance": instance_id}
+    )
     
     safe_name = sanitize_name(request.base_image)
     image_to_run = f"{EXTERNAL_REGISTRY}/vscode-{safe_name}:latest"
@@ -195,12 +209,13 @@ def create_instance(request: VSCodeServerRequest):
     )
     core_v1_api.create_namespaced_config_map(NAMESPACE, cm)
     
+    # Path inside the instance-specific workspace
     cmd = [
         "code", "serve-web",
         "--accept-server-license-terms",
         "--host", "0.0.0.0", "--port", "8000",
         "--connection-token", token,
-        "--server-data-dir", "/root/.vscode/server-data",
+        "--server-data-dir", "/root/workspace/server-data",
         "--server-base-path", f"/instances/{instance_id}"
     ]
     
@@ -220,14 +235,15 @@ def create_instance(request: VSCodeServerRequest):
                             command=cmd,
                             ports=[client.V1ContainerPort(container_port=8000)],
                             volume_mounts=[
-                                client.V1VolumeMount(name="data", mount_path="/root/.vscode"),
-                                client.V1VolumeMount(name="workspace", mount_path="/workspaces")
+                                client.V1VolumeMount(name="workspace", mount_path="/root/workspace"), # Instance specific
+                                client.V1VolumeMount(name="shared", mount_path="/root/shared") # Shared across user
                             ]
                         )
                     ],
                     volumes=[
-                        client.V1Volume(name="data", persistent_volume_claim=client.V1PersistentVolumeClaimVolumeSource(claim_name=f"{instance_id}-data")),
-                        client.V1Volume(name="workspace", persistent_volume_claim=client.V1PersistentVolumeClaimVolumeSource(claim_name=f"{request.user_id}-workspace"))
+                        # Matching Claim Names
+                        client.V1Volume(name="workspace", persistent_volume_claim=client.V1PersistentVolumeClaimVolumeSource(claim_name=f"{instance_id}-workspace")),
+                        client.V1Volume(name="shared", persistent_volume_claim=client.V1PersistentVolumeClaimVolumeSource(claim_name=f"{request.user_id}-shared"))
                     ]
                 )
             )
@@ -362,13 +378,13 @@ def delete_instance(instance_id: str):
     delete_ignore_404(apps_v1_api.delete_namespaced_deployment, instance_id)
     delete_ignore_404(core_v1_api.delete_namespaced_config_map, f"{instance_id}-config")
 
-    # 2. Cleanup Instance Data (Always)
-    delete_ignore_404(core_v1_api.delete_namespaced_persistent_volume_claim, f"{instance_id}-data")
+    # 2. Cleanup Instance Data (Using new naming: {instance_id}-workspace)
+    delete_ignore_404(core_v1_api.delete_namespaced_persistent_volume_claim, f"{instance_id}-workspace")
 
     return {"status": "Instance and local data deleted", "instance_id": instance_id}
 
-@app.delete("/workspaces/{user_id}")
-def delete_workspace(user_id: str):
+@app.delete("/shared/{user_id}")
+def delete_shared_storage(user_id: str):
     # 1. Check for active instances
     deployments = apps_v1_api.list_namespaced_deployment(NAMESPACE, label_selector=f"user={user_id}")
     if len(deployments.items) > 0:
@@ -377,13 +393,13 @@ def delete_workspace(user_id: str):
             detail=f"Cannot delete workspace. User {user_id} has {len(deployments.items)} active instance(s). Delete them first."
         )
 
-    # 2. Delete Workspace PVC
+    # 2. Delete Shared PVC (Using new naming: {user_id}-shared)
     try:
-        core_v1_api.delete_namespaced_persistent_volume_claim(f"{user_id}-workspace", NAMESPACE)
-        return {"status": "Workspace deleted", "user_id": user_id}
+        core_v1_api.delete_namespaced_persistent_volume_claim(f"{user_id}-shared", NAMESPACE)
+        return {"status": "Shared storage deleted", "user_id": user_id}
     except client.exceptions.ApiException as e:
         if e.status == 404:
-            raise HTTPException(status_code=404, detail="Workspace not found")
+            raise HTTPException(status_code=404, detail="Shared storage not found")
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/instances/{instance_id}/logs")

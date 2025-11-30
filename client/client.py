@@ -21,7 +21,8 @@ def main():
     create = subparsers.add_parser("create", help="Launch a new instance")
     create.add_argument("--user-id", required=True, help="Unique identifier for the user")
     create.add_argument("--base-image", required=True, help="Base image to use (must be built first)")
-    create.add_argument("--storage", default="2Gi", help="Size of the workspace (default: 2Gi)")
+    create.add_argument("--storage", default="2Gi", help="Size of the shared storage (default: 2Gi)")
+    create.add_argument("--instance-storage", default="1Gi", help="Size of the instance-specific storage (default: 1Gi)")
 
     # --- List Command ---
     lst = subparsers.add_parser("list", help="List running instances")
@@ -35,9 +36,9 @@ def main():
     delete = subparsers.add_parser("delete", help="Delete an instance and its isolated data")
     delete.add_argument("instance_id", help="The ID of the instance")
 
-    # --- Delete Workspace Command ---
-    del_ws = subparsers.add_parser("delete-workspace", help="Delete the shared workspace (ONLY if no instances are running)")
-    del_ws.add_argument("--user-id", required=True, help="The User ID owning the workspace")
+    # --- Delete Shared Storage Command ---
+    del_ws = subparsers.add_parser("delete-shared", help="Delete the shared storage (ONLY if no instances are running)")
+    del_ws.add_argument("--user-id", required=True, help="The User ID owning the shared storage")
 
     # --- Logs Command ---
     logs = subparsers.add_parser("logs", help="Get logs from the instance pod")
@@ -56,7 +57,12 @@ def main():
         elif args.command == "create":
             print(f"Creating instance for {args.user_id}...")
             res = requests.post(f"{args.api_url}/instances", 
-                              json={"user_id": args.user_id, "base_image": args.base_image, "storage_size": args.storage}, 
+                              json={
+                                  "user_id": args.user_id, 
+                                  "base_image": args.base_image, 
+                                  "storage_size": args.storage,
+                                  "instance_storage_size": args.instance_storage
+                              }, 
                               verify=False)
             if res.status_code == 200:
                 data = res.json()
@@ -102,9 +108,9 @@ def main():
             res = requests.delete(url, verify=False)
             print_response(res)
 
-        elif args.command == "delete-workspace":
-            url = f"{args.api_url}/workspaces/{args.user_id}"
-            print(f"Attempting to delete shared workspace for {args.user_id}...")
+        elif args.command == "delete-shared":
+            url = f"{args.api_url}/shared/{args.user_id}"
+            print(f"Attempting to delete shared storage for {args.user_id}...")
             res = requests.delete(url, verify=False)
             if res.status_code == 409:
                 print(f"❌ Error: {res.json().get('detail')}")
