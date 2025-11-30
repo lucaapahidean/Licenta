@@ -4,9 +4,33 @@ import requests
 import urllib3
 import json
 import sys
+import tarfile
+import io
+import os
+from pathlib import Path
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 DEFAULT_API_URL = "https://vscode.k8s.local/api"
+
+def compress_workspace(workspace_path):
+    """Compress workspace directory into a tar.gz bytes buffer"""
+    workspace_path = Path(workspace_path).resolve()
+    
+    if not workspace_path.exists():
+        raise FileNotFoundError(f"Workspace directory not found: {workspace_path}")
+    
+    if not (workspace_path / ".devcontainer").exists():
+        raise FileNotFoundError(f"No .devcontainer directory found in {workspace_path}")
+    
+    # Create in-memory tar.gz
+    tar_buffer = io.BytesIO()
+    
+    with tarfile.open(fileobj=tar_buffer, mode='w:gz') as tar:
+        # Add all files from workspace
+        tar.add(workspace_path, arcname='workspace')
+    
+    tar_buffer.seek(0)
+    return tar_buffer.read()
 
 def main():
     parser = argparse.ArgumentParser(description="VS Code Server CLI Manager")
@@ -14,13 +38,15 @@ def main():
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     # --- Build Command ---
-    build = subparsers.add_parser("build", help="Prepare a base image")
-    build.add_argument("--base-image", required=True, help="e.g. python:3.11")
+    build = subparsers.add_parser("build", help="Prepare a devcontainer environment")
+    build.add_argument("--workspace", required=True, help="Path to workspace directory with .devcontainer")
+    build.add_argument("--name", help="Optional name for the built image (defaults to workspace directory name)")
 
     # --- Create Command ---
     create = subparsers.add_parser("create", help="Launch a new instance")
     create.add_argument("--user-id", required=True, help="Unique identifier for the user")
-    create.add_argument("--base-image", required=True, help="Base image to use (must be built first)")
+    create.add_argument("--workspace", required=True, help="Path to workspace directory")
+    create.add_argument("--image-name", required=True, help="Name of the built image to use")
     create.add_argument("--storage", default="2Gi", help="Size of the shared storage (default: 2Gi)")
     create.add_argument("--instance-storage", default="1Gi", help="Size of the instance-specific storage (default: 1Gi)")
 
@@ -49,21 +75,56 @@ def main():
 
     try:
         if args.command == "build":
-            print(f"Requesting build for {args.base_image}...")
-            res = requests.post(f"{args.api_url}/images/build", 
-                              json={"base_image": args.base_image}, verify=False)
+            workspace_path = Path(args.workspace).resolve()
+            image_name = args.name or workspace_path.name
+            
+            print(f"Compressing workspace: {workspace_path}")
+            workspace_tar = compress_workspace(workspace_path)
+            print(f"Workspace compressed: {len(workspace_tar)} bytes")
+            
+            print(f"Requesting build for image: {image_name}")
+            
+            files = {
+                'workspace': ('workspace.tar.gz', workspace_tar, 'application/gzip')
+            }
+            data = {
+                'image_name': image_name
+            }
+            
+            res = requests.post(
+                f"{args.api_url}/images/build",
+                files=files,
+                data=data,
+                verify=False
+            )
             print_response(res)
 
         elif args.command == "create":
+            workspace_path = Path(args.workspace).resolve()
+            
+            print(f"Compressing workspace: {workspace_path}")
+            workspace_tar = compress_workspace(workspace_path)
+            print(f"Workspace compressed: {len(workspace_tar)} bytes")
+            
             print(f"Creating instance for {args.user_id}...")
-            res = requests.post(f"{args.api_url}/instances", 
-                              json={
-                                  "user_id": args.user_id, 
-                                  "base_image": args.base_image, 
-                                  "storage_size": args.storage,
-                                  "instance_storage_size": args.instance_storage
-                              }, 
-                              verify=False)
+            
+            files = {
+                'workspace': ('workspace.tar.gz', workspace_tar, 'application/gzip')
+            }
+            data = {
+                'user_id': args.user_id,
+                'image_name': args.image_name,
+                'storage_size': args.storage,
+                'instance_storage_size': args.instance_storage
+            }
+            
+            res = requests.post(
+                f"{args.api_url}/instances",
+                files=files,
+                data=data,
+                verify=False
+            )
+            
             if res.status_code == 200:
                 data = res.json()
                 print("\n✅ Instance Created Successfully!")
@@ -125,6 +186,9 @@ def main():
             else:
                 print_response(res)
 
+    except FileNotFoundError as e:
+        print(f"❌ Error: {e}")
+        sys.exit(1)
     except requests.exceptions.ConnectionError:
         print(f"❌ Error: Could not connect to API at {args.api_url}")
         sys.exit(1)
