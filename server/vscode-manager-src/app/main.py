@@ -90,14 +90,16 @@ def create_devcontainer_build_job(image_name: str, workspace_tar: bytes):
     """
     Creates a Kubernetes Job that:
     1. Extracts the workspace tarball
-    2. Uses devcontainer CLI to build the image
-    3. Pushes to the internal registry
+    2. Uses devcontainer CLI to build the base image
+    3. Manually installs VS Code Server components (CLI + Extensions)
+       following the exact logic of init-vscode-server.sh
+    4. Pushes to the internal registry
     """
     safe_name = sanitize_name(image_name)
     job_name = f"build-devcontainer-{safe_name}-{uuid.uuid4().hex[:6]}"
     target_image = f"{INTERNAL_REGISTRY}/{safe_name}:latest"
     
-    # Create ConfigMap with workspace tarball (base64 encode for binary_data)
+    # Create ConfigMap with workspace tarball
     cm_name = f"{job_name}-workspace"
     workspace_tar_b64 = base64.b64encode(workspace_tar).decode('utf-8')
     cm = client.V1ConfigMap(
@@ -106,64 +108,107 @@ def create_devcontainer_build_job(image_name: str, workspace_tar: bytes):
     )
     core_v1_api.create_namespaced_config_map(NAMESPACE, cm)
     
-    # Build script that will run in the Job
+    # Updated Build Script
     build_script = f"""#!/bin/bash
 set -e
 
 echo "=== DevContainer Build Job ==="
 echo "Target image: {target_image}"
 
-# Start Docker daemon in background
-echo "Starting Docker daemon..."
+# Start Docker daemon
 dockerd &
 DOCKERD_PID=$!
+timeout 30 sh -c 'until docker info >/dev/null 2>&1; do sleep 1; done'
 
-# Wait for Docker to be ready
-echo "Waiting for Docker to start..."
-timeout 30 sh -c 'until docker info >/dev/null 2>&1; do sleep 1; done' || {{
-    echo "ERROR: Docker daemon failed to start"
-    exit 1
-}}
-echo "Docker daemon ready"
-
-# Copy workspace tarball to writable location
-echo "Copying workspace to writable directory..."
+# Setup workspace
+mkdir -p /workspace-build/workspace
 cp /workspace-source/workspace.tar.gz /workspace-build/
-
-# Extract workspace
 cd /workspace-build
-echo "Extracting workspace..."
-tar -xzf workspace.tar.gz
+tar -xzf workspace.tar.gz -C workspace --strip-components=1
 cd workspace
 
-# Verify .devcontainer exists
-if [ ! -d ".devcontainer" ]; then
-    echo "ERROR: No .devcontainer directory found!"
-    exit 1
-fi
-
-echo "Found .devcontainer configuration"
-ls -la .devcontainer/
-
-# Build using devcontainer CLI
-echo "Building devcontainer..."
+# 1. Build Base DevContainer Image
+echo "Building base devcontainer..."
 devcontainer build \\
     --workspace-folder . \\
     --image-name {target_image} \\
     --platform linux/amd64
 
-# Tag for registry
-echo "Tagging image for registry..."
-docker tag {target_image} {target_image}
+# 2. Inject VS Code CLI, Extensions, and Settings
+echo "Injecting VS Code components (Headless Build Mode)..."
 
-# Push to registry
+# Helper to strip JSONC comments
+clean_json() {{
+    sed 's/^[ \\t]*\\/\\/.*$//' "$1" | sed 's/[ \\t]\\/\\/.*$//'
+}}
+
+# Extract config from devcontainer.json
+EXTENSIONS=$(clean_json .devcontainer/devcontainer.json | jq -r '.customizations?.vscode?.extensions[]? // empty' 2>/dev/null || echo "")
+SETTINGS=$(clean_json .devcontainer/devcontainer.json | jq -r '.customizations?.vscode?.settings // empty' 2>/dev/null || echo "")
+
+# Prepare settings file if exists
+COPY_SETTINGS=""
+if [ -n "$SETTINGS" ] && [ "$SETTINGS" != "null" ]; then
+    mkdir -p machine-settings
+    echo "$SETTINGS" > machine-settings/settings.json
+    COPY_SETTINGS="COPY machine-settings/settings.json /root/.vscode-server/data/Machine/settings.json"
+fi
+
+# Create a Dockerfile to layer on top
+# We embed the logic from init-vscode-server.sh directly into the build
+cat <<EOF > Dockerfile.vscode
+FROM {target_image}
+USER root
+
+# 1. Install Dependencies
+RUN apt-get update && apt-get install -y curl unzip jq && rm -rf /var/lib/apt/lists/*
+
+# 2. Install VS Code CLI (Exact URL pattern from script)
+# We default to x64 as we are on amd64 nodes
+RUN mkdir -p /root/.local/bin && \\
+    curl -L "https://update.code.visualstudio.com/1.106.3/cli-linux-x64/stable" | tar xz -C /root/.local/bin && \\
+    chmod +x /root/.local/bin/code
+
+# 3. Apply Settings
+RUN mkdir -p /root/.vscode-server/data/Machine
+$COPY_SETTINGS
+
+# 4. Install Extensions (Manual VSIX Handling)
+RUN mkdir -p /root/.vscode-server/extensions
+EOF
+
+# Append extension installation commands
+for ext in $EXTENSIONS; do
+    # Extract publisher and name
+    PUB=$(echo "$ext" | cut -d. -f1)
+    NAME=$(echo "$ext" | cut -d. -f2)
+    # Construct the Marketplace URL
+    URL="https://${{PUB}}.gallery.vsassets.io/_apis/public/gallery/publisher/${{PUB}}/extension/${{NAME}}/latest/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage"
+    
+    echo "Adding build step for extension: $ext"
+    
+    cat <<EOF >> Dockerfile.vscode
+RUN echo "Installing $ext..." && \\
+    curl -L -f -o /tmp/ext.zip "$URL" && \\
+    mkdir -p /root/.vscode-server/extensions/$ext && \\
+    unzip -q /tmp/ext.zip -d /root/.vscode-server/extensions/$ext && \\
+    if [ -d "/root/.vscode-server/extensions/$ext/extension" ]; then \\
+        mv /root/.vscode-server/extensions/$ext/extension/* /root/.vscode-server/extensions/$ext/ && \\
+        rmdir /root/.vscode-server/extensions/$ext/extension; \\
+    fi && \\
+    rm /tmp/ext.zip
+EOF
+done
+
+# Build the final image
+echo "Building final image..."
+docker build -t {target_image} -f Dockerfile.vscode .
+
+# 3. Push to Registry
 echo "Pushing to registry..."
 docker push {target_image}
 
 echo "Build complete!"
-docker images | grep {safe_name} || echo "Image built: {target_image}"
-
-# Cleanup: Stop Docker daemon
 kill $DOCKERD_PID 2>/dev/null || true
 """
     
@@ -191,41 +236,17 @@ kill $DOCKERD_PID 2>/dev/null || true
                             image="registry.k8s.local/devcontainer-builder:latest",
                             command=["/bin/bash", "/scripts/build.sh"],
                             volume_mounts=[
-                                client.V1VolumeMount(
-                                    name="workspace-source",
-                                    mount_path="/workspace-source",
-                                    read_only=True
-                                ),
-                                client.V1VolumeMount(
-                                    name="workspace-build",
-                                    mount_path="/workspace-build"
-                                ),
-                                client.V1VolumeMount(
-                                    name="script",
-                                    mount_path="/scripts"
-                                )
+                                client.V1VolumeMount(name="workspace-source", mount_path="/workspace-source", read_only=True),
+                                client.V1VolumeMount(name="workspace-build", mount_path="/workspace-build"),
+                                client.V1VolumeMount(name="script", mount_path="/scripts")
                             ],
-                            security_context=client.V1SecurityContext(
-                                privileged=True  # Required for buildah
-                            )
+                            security_context=client.V1SecurityContext(privileged=True)
                         )
                     ],
                     volumes=[
-                        client.V1Volume(
-                            name="workspace-source",
-                            config_map=client.V1ConfigMapVolumeSource(name=cm_name)
-                        ),
-                        client.V1Volume(
-                            name="workspace-build",
-                            empty_dir=client.V1EmptyDirVolumeSource()
-                        ),
-                        client.V1Volume(
-                            name="script",
-                            config_map=client.V1ConfigMapVolumeSource(
-                                name=script_cm_name,
-                                default_mode=0o755
-                            )
-                        )
+                        client.V1Volume(name="workspace-source", config_map=client.V1ConfigMapVolumeSource(name=cm_name)),
+                        client.V1Volume(name="workspace-build", empty_dir=client.V1EmptyDirVolumeSource()),
+                        client.V1Volume(name="script", config_map=client.V1ConfigMapVolumeSource(name=script_cm_name, default_mode=0o755))
                     ]
                 )
             )
@@ -316,140 +337,48 @@ async def create_instance(
     core_v1_api.create_namespaced_config_map(NAMESPACE, cm)
     
     # Init script to extract workspace and start VS Code Server
+    # FIX: Updated to find the 'code' binary at /root/.local/bin/code
     init_script = f"""#!/bin/bash
 set -e
 
-echo "=== VS Code Server Instance Startup ==="
+echo "=== VS Code Server Instance Startup (Root Mode) ==="
 
-# Set proper permissions on mounted volumes
-# Make them owned by root but writable by everyone
-echo "Setting permissions on mounted volumes..."
+# 1. Setup Permissions
 chown -R root:root /workspace /shared
 chmod -R 777 /workspace /shared
 
-# Extract workspace to instance storage
+# 2. Extract Source Code
 if [ -f /config/workspace.tar.gz ]; then
-    echo "Extracting workspace to /workspace..."
+    echo "Extracting workspace source code..."
     cd /workspace
     tar -xzf /config/workspace.tar.gz --strip-components=1
-    
-    # Ensure extracted files are accessible to all users
     chmod -R 777 /workspace
-    
-    echo "Workspace extracted successfully"
-    ls -la /workspace/
+    echo "Workspace ready."
 fi
 
-# Read devcontainer.json configuration
-echo "Reading devcontainer configuration..."
-CONFIG_JSON="/workspace/.devcontainer/devcontainer.json"
+# 3. Start Server
+echo "Starting VS Code Server..."
+echo "User: $(whoami)"
 
-# Detect which user should run VS Code Server
-# Priority: remoteUser from devcontainer.json > existing non-root user > root
-RUN_AS_USER="root"
+# Define the location where the builder installed the CLI
+CODE_BIN="/root/.local/bin/code"
 
-if [ -f "$CONFIG_JSON" ] && command -v jq > /dev/null 2>&1; then
-    # Try to get remoteUser from devcontainer.json
-    REMOTE_USER=$(jq -r '.remoteUser // empty' "$CONFIG_JSON" 2>/dev/null || echo "")
-    
-    if [ -n "$REMOTE_USER" ] && [ "$REMOTE_USER" != "null" ]; then
-        if id "$REMOTE_USER" &>/dev/null; then
-            RUN_AS_USER="$REMOTE_USER"
-            echo "Using remoteUser from devcontainer.json: $RUN_AS_USER"
-        else
-            echo "Warning: remoteUser '$REMOTE_USER' not found, falling back to detection"
-        fi
+if [ ! -f "$CODE_BIN" ]; then
+    echo "WARNING: Binary not found at $CODE_BIN. Checking PATH..."
+    if command -v code &> /dev/null; then
+        CODE_BIN="code"
+    else
+        echo "ERROR: 'code' binary not found!"
+        exit 1
     fi
 fi
 
-# If still root, try to detect a non-root user
-if [ "$RUN_AS_USER" = "root" ]; then
-    # Look for common non-root users
-    for user in vscode node ubuntu debian alpine; do
-        if id "$user" &>/dev/null 2>&1; then
-            RUN_AS_USER="$user"
-            echo "Detected non-root user: $RUN_AS_USER"
-            break
-        fi
-    done
-fi
-
-echo "Will run VS Code Server as: $RUN_AS_USER"
-
-# Determine home directory for the user
-if [ "$RUN_AS_USER" = "root" ]; then
-    USER_HOME="/root"
-else
-    USER_HOME=$(eval echo ~$RUN_AS_USER)
-fi
-
-echo "User home directory: $USER_HOME"
-
-# Install VS Code extensions and apply settings
-if [ -f "$CONFIG_JSON" ] && command -v jq > /dev/null 2>&1; then
-    echo "Processing VS Code customizations..."
-    
-    # Get extensions
-    extensions=$(jq -r '.customizations?.vscode?.extensions[]? // empty' "$CONFIG_JSON" 2>/dev/null || echo "")
-    
-    # Get settings
-    settings=$(jq -r '.customizations?.vscode?.settings // {{}}' "$CONFIG_JSON" 2>/dev/null || echo "{{}}")
-    
-    # Determine VS Code Server data directory
-    VSCODE_DIR="$USER_HOME/.vscode-server"
-    
-    # Install extensions if any
-    if [ -n "$extensions" ]; then
-        echo "Installing VS Code extensions..."
-        echo "$extensions" | while read -r ext; do
-            if [ -n "$ext" ] && [ "$ext" != "null" ]; then
-                echo "Installing: $ext"
-                if [ "$RUN_AS_USER" = "root" ]; then
-                    code --install-extension "$ext" || echo "  Warning: Failed to install $ext"
-                else
-                    su - "$RUN_AS_USER" -c "code --install-extension $ext" || echo "  Warning: Failed to install $ext"
-                fi
-            fi
-        done
-    fi
-    
-    # Apply settings if any
-    if [ "$settings" != "{{}}" ] && [ "$settings" != "null" ]; then
-        echo "Applying VS Code settings..."
-        mkdir -p "$VSCODE_DIR/data/Machine"
-        echo "$settings" > "$VSCODE_DIR/data/Machine/settings.json"
-        
-        # Make sure the user can access their VS Code config
-        if [ "$RUN_AS_USER" != "root" ]; then
-            chown -R "$RUN_AS_USER:$RUN_AS_USER" "$VSCODE_DIR" 2>/dev/null || true
-        fi
-        chmod -R 755 "$VSCODE_DIR"
-    fi
-fi
-
-# Start VS Code Server
-echo "Starting VS Code Server on port 8000..."
-echo "Workspace: /workspace"
-echo "Shared storage: /shared"
-
-if [ "$RUN_AS_USER" = "root" ]; then
-    # Run as root
-    cd /workspace
-    exec code serve-web \\
-        --accept-server-license-terms \\
-        --host 0.0.0.0 \\
-        --port 8000 \\
-        --connection-token {token} \\
-        --server-base-path /instances/{instance_id}
-else
-    # Run as detected user
-    exec su - "$RUN_AS_USER" -c "cd /workspace && code serve-web \\
-        --accept-server-license-terms \\
-        --host 0.0.0.0 \\
-        --port 8000 \\
-        --connection-token {token} \\
-        --server-base-path /instances/{instance_id}"
-fi
+exec "$CODE_BIN" serve-web \\
+    --accept-server-license-terms \\
+    --host 0.0.0.0 \\
+    --port 8000 \\
+    --connection-token {token} \\
+    --server-base-path /instances/{instance_id}
 """
     
     # Create script ConfigMap
