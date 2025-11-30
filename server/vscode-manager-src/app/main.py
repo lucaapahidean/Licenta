@@ -215,7 +215,6 @@ def create_instance(request: VSCodeServerRequest):
         "--accept-server-license-terms",
         "--host", "0.0.0.0", "--port", "8000",
         "--connection-token", token,
-        "--server-data-dir", "/root/workspace/server-data",
         "--server-base-path", f"/instances/{instance_id}"
     ]
     
