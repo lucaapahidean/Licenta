@@ -524,6 +524,23 @@ curl https://registry.k8s.local/v2/test-app/tags/list
 # Should show the new image
 ```
 
+### 3.8 Enable deletion in the registry
+
+By default, the registry does not allow deleting images. To enable this:
+
+```bash
+kubectl patch deployment docker-registry -n registry --type='json' -p='[
+  {
+    "op": "add",
+    "path": "/spec/template/spec/containers/0/env/-",
+    "value": {
+      "name": "REGISTRY_STORAGE_DELETE_ENABLED",
+      "value": "true"
+    }
+  }
+]'
+```
+
 ## 4. Summary
 
 ### Network Architecture

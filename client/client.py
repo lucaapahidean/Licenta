@@ -45,10 +45,8 @@ def main():
     # --- Create Command ---
     create = subparsers.add_parser("create", help="Launch a new instance")
     create.add_argument("--user-id", required=True, help="Unique identifier for the user")
-    create.add_argument("--workspace", required=True, help="Path to workspace directory")
     create.add_argument("--image-name", required=True, help="Name of the built image to use")
     create.add_argument("--storage", default="2Gi", help="Size of the shared storage (default: 2Gi)")
-    create.add_argument("--instance-storage", default="1Gi", help="Size of the instance-specific storage (default: 1Gi)")
 
     # --- List Command ---
     lst = subparsers.add_parser("list", help="List running instances")
@@ -100,27 +98,16 @@ def main():
             print_response(res)
 
         elif args.command == "create":
-            workspace_path = Path(args.workspace).resolve()
-            
-            print(f"Compressing workspace: {workspace_path}")
-            workspace_tar = compress_workspace(workspace_path)
-            print(f"Workspace compressed: {len(workspace_tar)} bytes")
-            
             print(f"Creating instance for {args.user_id}...")
             
-            files = {
-                'workspace': ('workspace.tar.gz', workspace_tar, 'application/gzip')
-            }
             data = {
                 'user_id': args.user_id,
                 'image_name': args.image_name,
-                'storage_size': args.storage,
-                'instance_storage_size': args.instance_storage
+                'storage_size': args.storage
             }
             
             res = requests.post(
                 f"{args.api_url}/instances",
-                files=files,
                 data=data,
                 verify=False
             )

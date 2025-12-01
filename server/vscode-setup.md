@@ -2,12 +2,20 @@
 
 This guide documents the implementation of the "VS Code Server On-Demand" system on the Fedora Kubernetes cluster established in `setup.md`.
 
-**Overview:**
+## Overview
 
-1.  **Client** requests a custom environment (e.g. Python 3.11).
-2.  **Manager** triggers a Kubernetes Job (Kaniko) to build the image with VS Code CLI installed.
-3.  **Kaniko** pushes the image to the internal private registry.
-4.  **Manager** deploys a Pod using that image, accessible via a unique URL.
+The system provides on-demand VS Code Server instances with full devcontainer support:
+
+1. **Client** uploads a workspace with `.devcontainer` configuration
+2. **Manager** triggers a Kubernetes Job to build the devcontainer image
+3. **Build Job** uses devcontainer CLI to:
+   - Build the base environment from the Dockerfile
+   - Apply devcontainer features (Python, Node.js, Docker-in-Docker, etc.)
+   - Install VS Code Server CLI
+   - Install VS Code extensions
+   - Bake the workspace source code into the image
+4. **Image** is pushed to the internal private registry
+5. **Manager** deploys a Pod using that image, accessible via HTTPS with a unique token
 
 ## 1. Infrastructure Configuration
 
@@ -97,32 +105,3 @@ vim vscode.crt
 sudo cp vscode.crt /etc/pki/ca-trust/source/anchors/vscode.crt
 sudo update-ca-trust
 ```
-
-## 2\. Usage Workflow
-
-### Step 1: Deploy the System (Server)
-
-```bash
-./build-vscode-manager.sh
-```
-
-### Step 2: Prepare an Image (Client)
-
-The client requests an environment. The server builds it and pushes it to the internal registry.
-
-```bash
-python client.py build --base-image python:3.11
-```
-
-*(Wait for the Kubernetes Job to complete)*
-
-### Step 3: Launch Instance (Client)
-
-```bash
-python client.py create --user-id luca --base-image python:3.11
-```
-
-### Step 4: Access
-
-Open the URL provided by the client script in your browser.
-`https://vscode.k8s.local/instances/luca-xxxxxx?tkn=...`

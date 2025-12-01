@@ -1,17 +1,19 @@
 #!/bin/bash
 set -e
 
-echo "=== Building VS Code Manager on Fedora (using Buildah) ==="
+echo "=== Building VS Code Manager (using Buildah) ==="
 
-# 1. Build the image using Buildah
+# 1. Build the images using Buildah
 pushd vscode-manager-src
 # 'buildah bud' (build-using-dockerfile) is the equivalent of 'docker build'
-buildah bud -t vscode-manager:latest .
+buildah bud -f Dockerfile -t vscode-manager:latest .
+buildah bud -f Dockerfile.builder -t devcontainer-builder:latest .
 
 # 2. Push to your local registry
 echo "Pushing to registry.k8s.local..."
 # Buildah requires the 'docker://' prefix to push to a registry
 buildah push vscode-manager:latest docker://registry.k8s.local/vscode-manager:latest
+buildah push devcontainer-builder:latest docker://registry.k8s.local/devcontainer-builder:latest
 
 popd
 

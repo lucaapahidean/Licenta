@@ -10,7 +10,6 @@ RUN apt-get update && apt-get -y install --no-install-recommends \
 	curl \
 	wget \
 	git \
-	sudo \
 	locales \
 	# SSL/TLS support
 	openssl \
@@ -31,12 +30,8 @@ RUN apt-get update && apt-get -y install --no-install-recommends \
 	lsb-release \
 	# Shell and common utilities
 	bash \
-	zsh \
 	# Network tools
-	openssh-client \
 	gnupg2 \
-	# User management utilities
-	passwd \
 	# Common development tools
 	software-properties-common \
 	&& apt-get clean \
@@ -51,17 +46,10 @@ ENV LANG=en_US.UTF-8
 ENV LANGUAGE=en_US:en
 ENV LC_ALL=en_US.UTF-8
 
-# Create non-root user 'vscode' with sudo access
-RUN groupadd --gid 1000 vscode \
-	&& useradd --uid 1000 --gid 1000 -m vscode -s /bin/bash \
-	&& echo vscode ALL=\(root\) NOPASSWD:ALL > /etc/sudoers.d/vscode \
-	&& chmod 0440 /etc/sudoers.d/vscode
-
-# Set up basic shell configuration for vscode user
-RUN echo 'export PS1="\[\e[32m\]\u@\h\[\e[0m\]:\[\e[34m\]\w\[\e[0m\]\$ "' >> /home/vscode/.bashrc \
-	&& echo 'export PATH="$HOME/.local/bin:$PATH"' >> /home/vscode/.bashrc \
-	&& mkdir -p /home/vscode/.local/bin \
-	&& chown -R vscode:vscode /home/vscode
+# Set up basic shell configuration for root
+RUN echo 'export PS1="\[\e[31m\]\u@\h\[\e[0m\]:\[\e[34m\]\w\[\e[0m\]\$ "' >> /root/.bashrc \
+	&& echo 'export PATH="$HOME/.local/bin:$PATH"' >> /root/.bashrc \
+	&& mkdir -p /root/.local/bin
 
 # Switch back to dialog for any ad-hoc use of apt-get
 ENV DEBIAN_FRONTEND=dialog
@@ -69,6 +57,5 @@ ENV DEBIAN_FRONTEND=dialog
 # Set the default shell to bash
 SHELL ["/bin/bash", "-c"]
 
-# Switch to non-root user
-USER vscode
-WORKDIR /home/vscode
+# Run as root
+WORKDIR /root

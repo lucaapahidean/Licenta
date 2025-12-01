@@ -92,8 +92,8 @@ def create_devcontainer_build_job(image_name: str, workspace_tar: bytes):
     1. Extracts the workspace tarball
     2. Uses devcontainer CLI to build the base image
     3. Manually installs VS Code Server components (CLI + Extensions)
-       following the exact logic of init-vscode-server.sh
-    4. Pushes to the internal registry
+    4. Bakes the workspace source code into the image at /workspace
+    5. Pushes to the internal registry
     """
     safe_name = sanitize_name(image_name)
     job_name = f"build-devcontainer-{safe_name}-{uuid.uuid4().hex[:6]}"
@@ -134,8 +134,8 @@ devcontainer build \\
     --image-name {target_image} \\
     --platform linux/amd64
 
-# 2. Inject VS Code CLI, Extensions, and Settings
-echo "Injecting VS Code components (Headless Build Mode)..."
+# 2. Inject VS Code CLI, Extensions, Settings, and Workspace
+echo "Injecting VS Code components and workspace (Headless Build Mode)..."
 
 # Helper to strip JSONC comments
 clean_json() {{
@@ -155,7 +155,6 @@ if [ -n "$SETTINGS" ] && [ "$SETTINGS" != "null" ]; then
 fi
 
 # Create a Dockerfile to layer on top
-# We embed the logic from init-vscode-server.sh directly into the build
 cat <<EOF > Dockerfile.vscode
 FROM {target_image}
 USER root
@@ -164,7 +163,6 @@ USER root
 RUN apt-get update && apt-get install -y curl unzip jq && rm -rf /var/lib/apt/lists/*
 
 # 2. Install VS Code CLI (Exact URL pattern from script)
-# We default to x64 as we are on amd64 nodes
 RUN mkdir -p /root/.local/bin && \\
     curl -L "https://update.code.visualstudio.com/1.106.3/cli-linux-x64/stable" | tar xz -C /root/.local/bin && \\
     chmod +x /root/.local/bin/code
@@ -200,8 +198,23 @@ RUN echo "Installing $ext..." && \\
 EOF
 done
 
+# 5. Bake workspace into image
+cat <<'EOF_DOCKERFILE' >> Dockerfile.vscode
+
+# Copy workspace source code into the image
+COPY . /workspace
+
+# Remove build artifacts that shouldn't be in the workspace
+RUN rm -f /workspace/Dockerfile.vscode && rm -rf /workspace/machine-settings
+
+# Set proper permissions
+RUN find /workspace -type d -exec chmod 755 {{}} \\; && find /workspace -type f -exec chmod 644 {{}} \\; && if [ -d /workspace/scripts ]; then find /workspace/scripts -type f -name "*.sh" -exec chmod 755 {{}} \\; ; fi
+
+WORKDIR /workspace
+EOF_DOCKERFILE
+
 # Build the final image
-echo "Building final image..."
+echo "Building final image with workspace..."
 docker build -t {target_image} -f Dockerfile.vscode .
 
 # 3. Push to Registry
@@ -296,69 +309,52 @@ def ensure_pvc(name: str, storage: str, labels: dict):
 
 @app.post("/instances", response_model=VSCodeServerResponse)
 async def create_instance(
-    workspace: UploadFile = File(...),
     user_id: str = Form(...),
     image_name: str = Form(...),
-    storage_size: str = Form("2Gi"),
-    instance_storage_size: str = Form("1Gi")
+    storage_size: str = Form("2Gi")
 ):
     """Create a VS Code Server instance"""
     instance_id = f"{user_id}-{uuid.uuid4().hex[:6]}"
     token = uuid.uuid4().hex
     
-    # Read workspace content
-    workspace_content = await workspace.read()
-    
-    # Create PVCs
+    # Create shared PVC only
     ensure_pvc(
         f"{user_id}-shared", 
         storage_size, 
         {"app": "vscode-server", "type": "shared", "user": user_id}
     )
-    ensure_pvc(
-        f"{instance_id}-workspace", 
-        instance_storage_size, 
-        {"app": "vscode-server", "instance": instance_id}
-    )
     
     safe_name = sanitize_name(image_name)
     image_to_run = f"{EXTERNAL_REGISTRY}/{safe_name}:latest"
     
-    # Create ConfigMap with token and workspace (base64 encode for binary_data)
-    workspace_content_b64 = base64.b64encode(workspace_content).decode('utf-8')
+    # Create ConfigMap with token only (no workspace needed)
     cm = client.V1ConfigMap(
         metadata=client.V1ObjectMeta(
             name=f"{instance_id}-config",
             labels={"instance": instance_id}
         ),
-        data={"TOKEN": token},
-        binary_data={"workspace.tar.gz": workspace_content_b64}
+        data={"TOKEN": token}
     )
     core_v1_api.create_namespaced_config_map(NAMESPACE, cm)
     
-    # Init script to extract workspace and start VS Code Server
-    # FIX: Updated to find the 'code' binary at /root/.local/bin/code
+    # Init script to start VS Code Server (workspace already in image at /workspace)
     init_script = f"""#!/bin/bash
 set -e
 
 echo "=== VS Code Server Instance Startup (Root Mode) ==="
 
-# 1. Setup Permissions
-chown -R root:root /workspace /shared
-chmod -R 777 /workspace /shared
+# 1. Setup Permissions for mounted volumes
+chown -R root:root /shared
+find /shared -type d -exec chmod 755 {{}} \\;
+find /shared -type f -exec chmod 644 {{}} \\;
 
-# 2. Extract Source Code
-if [ -f /config/workspace.tar.gz ]; then
-    echo "Extracting workspace source code..."
-    cd /workspace
-    tar -xzf /config/workspace.tar.gz --strip-components=1
-    chmod -R 777 /workspace
-    echo "Workspace ready."
-fi
+# Workspace is already baked into the image at /workspace with correct permissions
+# No extraction needed!
 
-# 3. Start Server
+# 2. Start Server
 echo "Starting VS Code Server..."
 echo "User: $(whoami)"
+echo "Workspace: /workspace"
 
 # Define the location where the builder installed the CLI
 CODE_BIN="/root/.local/bin/code"
@@ -420,21 +416,13 @@ exec "$CODE_BIN" serve-web \\
                             command=["/bin/bash", "/init/init.sh"],
                             ports=[client.V1ContainerPort(container_port=8000)],
                             security_context=client.V1SecurityContext(
-                                run_as_user=0,  # Run as root to fix permissions
+                                run_as_user=0,
                                 run_as_group=0
                             ),
                             volume_mounts=[
                                 client.V1VolumeMount(
-                                    name="workspace",
-                                    mount_path="/workspace"
-                                ),
-                                client.V1VolumeMount(
                                     name="shared",
                                     mount_path="/shared"
-                                ),
-                                client.V1VolumeMount(
-                                    name="config",
-                                    mount_path="/config"
                                 ),
                                 client.V1VolumeMount(
                                     name="init-script",
@@ -445,21 +433,9 @@ exec "$CODE_BIN" serve-web \\
                     ],
                     volumes=[
                         client.V1Volume(
-                            name="workspace",
-                            persistent_volume_claim=client.V1PersistentVolumeClaimVolumeSource(
-                                claim_name=f"{instance_id}-workspace"
-                            )
-                        ),
-                        client.V1Volume(
                             name="shared",
                             persistent_volume_claim=client.V1PersistentVolumeClaimVolumeSource(
                                 claim_name=f"{user_id}-shared"
-                            )
-                        ),
-                        client.V1Volume(
-                            name="config",
-                            config_map=client.V1ConfigMapVolumeSource(
-                                name=f"{instance_id}-config"
                             )
                         ),
                         client.V1Volume(
@@ -602,15 +578,14 @@ def delete_instance(instance_id: str):
             if e.status != 404:
                 logger.warning(f"Error deleting {name}: {e}")
 
-    # Cleanup resources
+    # Cleanup resources (no instance-workspace PVC anymore)
     delete_ignore_404(networking_v1_api.delete_namespaced_ingress, f"{instance_id}-ingress")
     delete_ignore_404(core_v1_api.delete_namespaced_service, f"{instance_id}-service")
     delete_ignore_404(apps_v1_api.delete_namespaced_deployment, instance_id)
     delete_ignore_404(core_v1_api.delete_namespaced_config_map, f"{instance_id}-config")
     delete_ignore_404(core_v1_api.delete_namespaced_config_map, f"{instance_id}-init")
-    delete_ignore_404(core_v1_api.delete_namespaced_persistent_volume_claim, f"{instance_id}-workspace")
 
-    return {"status": "Instance and local data deleted", "instance_id": instance_id}
+    return {"status": "Instance deleted", "instance_id": instance_id}
 
 @app.delete("/shared/{user_id}")
 def delete_shared_storage(user_id: str):
