@@ -180,8 +180,7 @@ The system uses an **optimized single-PVC architecture** where workspace source 
 
 ```bash
 # 1. Build your devcontainer image
-cd ~/projects/my-app
-python client.py build --workspace . --name my-app
+python client.py build --workspace ./projects/my-app --name my-app
 
 # 2. Create an instance
 python client.py create --user-id alice --image-name my-app
