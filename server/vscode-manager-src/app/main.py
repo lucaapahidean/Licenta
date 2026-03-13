@@ -12,6 +12,7 @@ import shutil
 import base64
 from typing import Optional, List
 from datetime import datetime, timezone
+from evaluation import router as evaluation_router, init_evaluation_router
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
@@ -27,6 +28,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(evaluation_router)
+
 # K8s Setup
 try:
     config.load_incluster_config()
@@ -37,6 +40,7 @@ core_v1_api = client.CoreV1Api()
 apps_v1_api = client.AppsV1Api()
 networking_v1_api = client.NetworkingV1Api()
 batch_v1_api = client.BatchV1Api()
+init_evaluation_router(core_v1_api, apps_v1_api, batch_v1_api, networking_v1_api)
 
 # Constants
 NAMESPACE = os.environ.get("KUBERNETES_NAMESPACE", "default")
@@ -549,11 +553,16 @@ def get_instance(instance_id: str):
     except:
         pass
 
+    # FIX: exclude evaluation-job pods which also carry the instance label
     pod_status = "Unknown"
     pod_name = None
-    pods = core_v1_api.list_namespaced_pod(NAMESPACE, label_selector=f"instance={instance_id}")
+    pods = core_v1_api.list_namespaced_pod(
+        NAMESPACE, label_selector=f"instance={instance_id},app!=evaluation-job"
+    )
     if pods.items:
-        pod = pods.items[0]
+        # Prefer the Running pod if multiple exist (e.g. during rollouts)
+        running_pods = [p for p in pods.items if p.status.phase == "Running"]
+        pod = running_pods[0] if running_pods else pods.items[0]
         pod_name = pod.metadata.name
         pod_status = pod.status.phase
 
@@ -606,11 +615,18 @@ def delete_shared_storage(user_id: str):
 
 @app.get("/instances/{instance_id}/logs")
 def get_instance_logs(instance_id: str, lines: int = 100):
-    pods = core_v1_api.list_namespaced_pod(NAMESPACE, label_selector=f"instance={instance_id}")
+    # FIX: exclude evaluation-job pods which also carry the instance label
+    pods = core_v1_api.list_namespaced_pod(
+        NAMESPACE, label_selector=f"instance={instance_id},app!=evaluation-job"
+    )
     if not pods.items:
         raise HTTPException(status_code=404, detail="No active pod found for instance")
     
-    pod_name = pods.items[0].metadata.name
+    # Prefer the Running pod if multiple exist
+    running_pods = [p for p in pods.items if p.status.phase == "Running"]
+    pod = running_pods[0] if running_pods else pods.items[0]
+    pod_name = pod.metadata.name
+
     try:
         logs = core_v1_api.read_namespaced_pod_log(pod_name, NAMESPACE, tail_lines=lines)
         return {"instance_id": instance_id, "pod": pod_name, "logs": logs}

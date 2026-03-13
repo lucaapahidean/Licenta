@@ -1,0 +1,47 @@
+{
+    "version": 1,
+    "total_points": 100,
+    "timeout": 300,
+
+    "collect": [
+        "src/*.c",
+        "src/*.h",
+        "Makefile"
+    ],
+
+    "stages": [
+        {
+            "name": "Compilation",
+            "type": "build",
+            "command": "gcc -Wall -Werror -o solution src/main.c -lm",
+            "timeout": 30,
+            "required": true,
+            "points": 0
+        },
+        {
+            "name": "Correctness",
+            "type": "test-suite",
+            "test_dir": "tests",
+            "run": "./solution",
+            "comparator": "exact_trimmed",
+            "timeout_per_test": 5,
+            "timeout": 120,
+            "points": 70
+        },
+        {
+            "name": "Code Style",
+            "type": "lint",
+            "command": "! grep -rn 'goto' src/ && echo 'Style check passed'",
+            "timeout": 15,
+            "points": 15,
+            "required": false
+        },
+        {
+            "name": "Memory Check",
+            "type": "custom",
+            "script": "scripts/check_memory.sh",
+            "timeout": 60,
+            "points": 15
+        }
+    ]
+}

@@ -1,0 +1,25 @@
+{
+	"name": "C Assignment Environment",
+	"build": {
+		"dockerfile": "Dockerfile"
+	},
+	"customizations": {
+		"vscode": {
+			"extensions": [
+				"llvm-vs-code-extensions.vscode-clangd",
+				"mutantdino.resourcemonitor"
+			],
+			"settings": {
+				"clangd.path": "/usr/bin/clangd",
+				"clangd.arguments": [
+					"--background-index",
+					"--compile-commands-dir=${workspaceFolder}"
+				],
+				"editor.formatOnSave": true,
+				"resmon.show.battery": false,
+				"resmon.show.cpufreq": false
+			}
+		}
+	},
+	"remoteUser": "root"
+}

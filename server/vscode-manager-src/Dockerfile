@@ -9,6 +9,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy application code
 COPY app/ .
 
+# Create evaluations storage mount point
+RUN mkdir -p /data/evaluations
+
 # Set environment variables
 ENV PYTHONUNBUFFERED=1
 

@@ -5,6 +5,7 @@ metadata:
 data:
   KUBERNETES_NAMESPACE: "default"
   BASE_DOMAIN: "vscode.k8s.local"
+  EVALUATIONS_PATH: "/data/evaluations"
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -17,7 +18,7 @@ metadata:
   name: vscode-manager-role
 rules:
 - apiGroups: [""]
-  resources: ["configmaps", "services", "persistentvolumeclaims", "pods", "pods/log", "secrets"]
+  resources: ["configmaps", "services", "persistentvolumeclaims", "pods", "pods/log", "pods/exec", "secrets"]
   verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 - apiGroups: ["apps"]
   resources: ["deployments"]
@@ -67,6 +68,13 @@ spec:
         envFrom:
         - configMapRef:
             name: vscode-manager-config
+        volumeMounts:
+        - name: evaluations
+          mountPath: /data/evaluations
+      volumes:
+      - name: evaluations
+        persistentVolumeClaim:
+          claimName: evaluations-pvc
 ---
 apiVersion: v1
 kind: Service
@@ -87,6 +95,8 @@ metadata:
   annotations:
     nginx.ingress.kubernetes.io/rewrite-target: "/$2"
     nginx.ingress.kubernetes.io/use-regex: "true"
+    # Increase body size for evaluation bundle uploads
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
 spec:
   ingressClassName: nginx
   tls:
