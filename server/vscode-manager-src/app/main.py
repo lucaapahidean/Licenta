@@ -171,11 +171,17 @@ RUN mkdir -p /root/.local/bin && \\
     curl -L "https://update.code.visualstudio.com/1.106.3/cli-linux-x64/stable" | tar xz -C /root/.local/bin && \\
     chmod +x /root/.local/bin/code
 
-# 3. Apply Settings
+# 3. Pre-download VS Code Server binary (skip download at startup)
+RUN COMMIT="ce099c1ed25d9eb3076c11e4a280f3eb52b4fbeb" && \\
+    mkdir -p /root/.vscode/cli/serve-web/\\$COMMIT && \\
+    echo "Downloading VS Code Server commit \\$COMMIT..." && \\
+    curl -L "https://update.code.visualstudio.com/commit:\\$COMMIT/server-linux-x64-web/stable" | tar xz -C /root/.vscode/cli/serve-web/\\$COMMIT --strip-components=1
+
+# 4. Apply Settings
 RUN mkdir -p /root/.vscode-server/data/Machine
 $COPY_SETTINGS
 
-# 4. Install Extensions (Manual VSIX Handling)
+# 5. Install Extensions (Manual VSIX Handling)
 RUN mkdir -p /root/.vscode-server/extensions
 EOF
 
@@ -202,7 +208,7 @@ RUN echo "Installing $ext..." && \\
 EOF
 done
 
-# 5. Bake workspace into image
+# 6. Bake workspace into image
 cat <<'EOF_DOCKERFILE' >> Dockerfile.vscode
 
 # Copy workspace source code into the image
@@ -636,3 +642,164 @@ def get_instance_logs(instance_id: str, lines: int = 100):
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+# --- Workspace/Image Management ---
+import urllib.request
+import urllib.error
+
+# Platform-internal images — hidden from ws-list, protected from ws-delete
+INTERNAL_IMAGES = {"vscode-manager", "devcontainer-builder"}
+
+def _registry_get(path: str):
+    """Make a GET request to the internal Docker registry API."""
+    url = f"http://{INTERNAL_REGISTRY}/v2{path}"
+    try:
+        req = urllib.request.Request(url)
+        req.add_header("Accept", "application/vnd.docker.distribution.manifest.v2+json")
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            import json as _json
+            return _json.loads(resp.read().decode())
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise
+    except urllib.error.URLError as e:
+        logger.error(f"Registry unreachable: {e}")
+        raise HTTPException(status_code=502, detail=f"Registry unreachable: {e}")
+
+@app.get("/images")
+def list_images():
+    """List all workspace images in the internal registry (excludes platform images)."""
+    data = _registry_get("/_catalog")
+    if not data or "repositories" not in data:
+        return []
+
+    results = []
+    for repo in sorted(data["repositories"]):
+        if repo in INTERNAL_IMAGES:
+            continue
+        try:
+            tags_data = _registry_get(f"/{repo}/tags/list")
+            tags = (tags_data.get("tags") or []) if tags_data else []
+        except Exception:
+            continue  # Skip repos that error out (deleted/gc pending)
+        # Skip repos that appear in catalog but have no tags (deleted/gc pending)
+        if not tags:
+            continue
+        results.append({
+            "image_name": repo,
+            "tags": tags,
+            "tag_count": len(tags),
+        })
+    return results
+
+@app.get("/images/{image_name}")
+def get_image(image_name: str):
+    """Get details about a specific image in the registry."""
+    safe_name = sanitize_name(image_name)
+    tags_data = _registry_get(f"/{safe_name}/tags/list")
+    if not tags_data:
+        raise HTTPException(status_code=404, detail=f"Image '{image_name}' not found in registry")
+
+    tags = tags_data.get("tags", [])
+
+    # Check for active build jobs
+    build_jobs = batch_v1_api.list_namespaced_job(
+        NAMESPACE, label_selector="app=devcontainer-builder"
+    )
+    active_builds = []
+    for job in build_jobs.items:
+        if safe_name in job.metadata.name:
+            status = "Completed" if (job.status.succeeded or 0) > 0 else \
+                     "Failed" if (job.status.failed or 0) > 0 else \
+                     "Running" if (job.status.active or 0) > 0 else "Pending"
+            active_builds.append({
+                "job_name": job.metadata.name,
+                "status": status,
+                "created_at": get_time_ago(job.metadata.creation_timestamp),
+            })
+
+    # Count instances using this image
+    deployments = apps_v1_api.list_namespaced_deployment(NAMESPACE, label_selector="app=vscode-server")
+    instance_count = 0
+    for dep in deployments.items:
+        containers = dep.spec.template.spec.containers
+        if containers and safe_name in (containers[0].image or ""):
+            instance_count += 1
+
+    return {
+        "image_name": image_name,
+        "registry_path": f"{EXTERNAL_REGISTRY}/{safe_name}",
+        "tags": tags,
+        "active_instances": instance_count,
+        "builds": active_builds,
+    }
+
+@app.delete("/images/{image_name}")
+def delete_image(image_name: str):
+    """Delete an image from the registry (all tags)."""
+    safe_name = sanitize_name(image_name)
+
+    # Block deletion of platform-internal images
+    if safe_name in INTERNAL_IMAGES:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Cannot delete '{image_name}': this is a platform-internal image"
+        )
+
+    # Safety check: don't delete if instances are using it
+    deployments = apps_v1_api.list_namespaced_deployment(NAMESPACE, label_selector="app=vscode-server")
+    using_instances = []
+    for dep in deployments.items:
+        containers = dep.spec.template.spec.containers
+        if containers and safe_name in (containers[0].image or ""):
+            using_instances.append(dep.metadata.labels.get("instance", "unknown"))
+
+    if using_instances:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot delete image '{image_name}': used by active instances: {', '.join(using_instances)}"
+        )
+
+    # Get tags
+    tags_data = _registry_get(f"/{safe_name}/tags/list")
+    if not tags_data or not tags_data.get("tags"):
+        raise HTTPException(status_code=404, detail=f"Image '{image_name}' not found in registry")
+
+    # Delete each tag's manifest
+    deleted_tags = []
+    errors = []
+    for tag in tags_data["tags"]:
+        try:
+            # Get the manifest digest
+            url = f"http://{INTERNAL_REGISTRY}/v2/{safe_name}/manifests/{tag}"
+            req = urllib.request.Request(url, method="GET")
+            req.add_header("Accept", "application/vnd.docker.distribution.manifest.v2+json")
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                digest = resp.headers.get("Docker-Content-Digest")
+
+            if digest:
+                # Delete by digest
+                del_url = f"http://{INTERNAL_REGISTRY}/v2/{safe_name}/manifests/{digest}"
+                del_req = urllib.request.Request(del_url, method="DELETE")
+                del_req.add_header("Accept", "application/vnd.docker.distribution.manifest.v2+json")
+                urllib.request.urlopen(del_req, timeout=5)
+                deleted_tags.append(tag)
+            else:
+                errors.append(f"No digest for tag '{tag}'")
+        except urllib.error.HTTPError as e:
+            if e.code == 405:
+                errors.append(f"Registry does not allow deletion (enable REGISTRY_STORAGE_DELETE_ENABLED)")
+            else:
+                errors.append(f"Failed to delete tag '{tag}': HTTP {e.code}")
+        except Exception as e:
+            errors.append(f"Failed to delete tag '{tag}': {e}")
+
+    result = {
+        "status": "Image deleted" if deleted_tags else "Deletion failed",
+        "image_name": image_name,
+        "deleted_tags": deleted_tags,
+    }
+    if errors:
+        result["errors"] = errors
+    return result

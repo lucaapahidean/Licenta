@@ -638,7 +638,23 @@ echo "=== Evaluation Job Complete ==="
         ),
     )
 
-    batch_v1_api.create_namespaced_job(NAMESPACE, job)
+    created_job = batch_v1_api.create_namespaced_job(NAMESPACE, job)
+
+    # Set ownerReferences on all ConfigMaps so they are automatically
+    # garbage-collected when the Job is deleted (by ttlSecondsAfterFinished)
+    owner_ref = client.V1OwnerReference(
+        api_version="batch/v1",
+        kind="Job",
+        name=created_job.metadata.name,
+        uid=created_job.metadata.uid,
+        block_owner_deletion=True,
+    )
+    for cm_name in [source_cm_name, runner_cm_name, entrypoint_cm_name]:
+        core_v1_api.patch_namespaced_config_map(
+            cm_name, NAMESPACE,
+            {"metadata": {"ownerReferences": [owner_ref.to_dict()]}}
+        )
+
     return job_name
 
 
