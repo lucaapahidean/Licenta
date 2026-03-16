@@ -1,0 +1,392 @@
+# ═══════════════════════════════════════════════════════════════
+#  Learning Platform — Kubernetes Manifests
+#
+#  Deploy with: kubectl apply -f platform.yaml
+#
+#  This creates:
+#    1. PostgreSQL StatefulSet + Service (persistent data)
+#    2. Platform Backend Deployment + Service
+#    3. Platform Frontend Deployment + Service
+#    4. Ingress routing platform.k8s.local to both services
+#
+#  Prerequisites:
+#    - TLS secret "platform-tls" must exist (see SETUP_GUIDE.md)
+#    - Backend image at registry.k8s.local/platform-backend:latest
+#    - Frontend image at registry.k8s.local/platform-frontend:latest
+# ═══════════════════════════════════════════════════════════════
+
+# ── ConfigMap: shared environment variables ─────────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: platform-config
+  labels:
+    app: learning-platform
+data:
+  PROJECT_NAME: "Learning Platform"
+  ENVIRONMENT: "production"
+  POSTGRES_SERVER: "platform-db"
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: "platform"
+  POSTGRES_USER: "platform"
+  # The internal ClusterIP URL of the existing vscode-manager
+  VSCODE_MANAGER_URL: "http://vscode-manager-service.default.svc.cluster.local:80"
+  VSCODE_EXTERNAL_DOMAIN: "vscode.k8s.local"
+  BACKEND_CORS_ORIGINS: "https://platform.k8s.local"
+  FRONTEND_HOST: "https://platform.k8s.local"
+
+---
+# ── Secret: sensitive values ────────────────────────────────
+# In production, use sealed-secrets or external secrets manager.
+# For initial setup, create manually:
+#   kubectl create secret generic platform-secrets \
+#     --from-literal=POSTGRES_PASSWORD=<strong-password> \
+#     --from-literal=SECRET_KEY=<generated-token> \
+#     --from-literal=FIRST_SUPERUSER=admin@example.com \
+#     --from-literal=FIRST_SUPERUSER_PASSWORD=<strong-password>
+#
+# Or apply this file with default values (change for production!):
+apiVersion: v1
+kind: Secret
+metadata:
+  name: platform-secrets
+  labels:
+    app: learning-platform
+type: Opaque
+stringData:
+  POSTGRES_PASSWORD: "changethis-in-production"
+  SECRET_KEY: "changethis-in-production"
+  FIRST_SUPERUSER: "admin@example.com"
+  FIRST_SUPERUSER_PASSWORD: "changethis"
+
+---
+# ═══════════════════════════════════════════════════════════════
+#  PostgreSQL
+# ═══════════════════════════════════════════════════════════════
+
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: platform-db-pvc
+  labels:
+    app: learning-platform
+    component: database
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: platform-db
+  labels:
+    app: learning-platform
+    component: database
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # PostgreSQL can't have two writers
+  selector:
+    matchLabels:
+      app: learning-platform
+      component: database
+  template:
+    metadata:
+      labels:
+        app: learning-platform
+        component: database
+    spec:
+      containers:
+      - name: postgres
+        image: docker.io/library/postgres:16-alpine
+        ports:
+        - containerPort: 5432
+        env:
+        - name: POSTGRES_DB
+          valueFrom:
+            configMapKeyRef:
+              name: platform-config
+              key: POSTGRES_DB
+        - name: POSTGRES_USER
+          valueFrom:
+            configMapKeyRef:
+              name: platform-config
+              key: POSTGRES_USER
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: platform-secrets
+              key: POSTGRES_PASSWORD
+        - name: PGDATA
+          value: /var/lib/postgresql/data/pgdata
+        volumeMounts:
+        - name: db-storage
+          mountPath: /var/lib/postgresql/data
+        readinessProbe:
+          exec:
+            command: ["pg_isready", "-U", "platform", "-d", "platform"]
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        resources:
+          limits:
+            cpu: "1"
+            memory: 512Mi
+          requests:
+            cpu: 100m
+            memory: 128Mi
+      volumes:
+      - name: db-storage
+        persistentVolumeClaim:
+          claimName: platform-db-pvc
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: platform-db
+  labels:
+    app: learning-platform
+    component: database
+spec:
+  selector:
+    app: learning-platform
+    component: database
+  ports:
+  - port: 5432
+    targetPort: 5432
+  type: ClusterIP
+
+---
+# ═══════════════════════════════════════════════════════════════
+#  Backend (FastAPI)
+# ═══════════════════════════════════════════════════════════════
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: platform-backend
+  labels:
+    app: learning-platform
+    component: backend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: learning-platform
+      component: backend
+  template:
+    metadata:
+      labels:
+        app: learning-platform
+        component: backend
+    spec:
+      initContainers:
+      # Run migrations + seed data before the app starts
+      - name: migrate
+        image: registry.k8s.local/platform-backend:latest
+        imagePullPolicy: Always
+        command: ["bash", "scripts/prestart.sh"]
+        envFrom:
+        - configMapRef:
+            name: platform-config
+        env:
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: platform-secrets
+              key: POSTGRES_PASSWORD
+        - name: SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: platform-secrets
+              key: SECRET_KEY
+        - name: FIRST_SUPERUSER
+          valueFrom:
+            secretKeyRef:
+              name: platform-secrets
+              key: FIRST_SUPERUSER
+        - name: FIRST_SUPERUSER_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: platform-secrets
+              key: FIRST_SUPERUSER_PASSWORD
+      containers:
+      - name: backend
+        image: registry.k8s.local/platform-backend:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8000
+        envFrom:
+        - configMapRef:
+            name: platform-config
+        env:
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: platform-secrets
+              key: POSTGRES_PASSWORD
+        - name: SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: platform-secrets
+              key: SECRET_KEY
+        - name: FIRST_SUPERUSER
+          valueFrom:
+            secretKeyRef:
+              name: platform-secrets
+              key: FIRST_SUPERUSER
+        - name: FIRST_SUPERUSER_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: platform-secrets
+              key: FIRST_SUPERUSER_PASSWORD
+        readinessProbe:
+          httpGet:
+            path: /api/v1/utils/health-check/
+            port: 8000
+          initialDelaySeconds: 10
+          periodSeconds: 15
+        resources:
+          limits:
+            cpu: "1"
+            memory: 512Mi
+          requests:
+            cpu: 100m
+            memory: 128Mi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: platform-backend
+  labels:
+    app: learning-platform
+    component: backend
+spec:
+  selector:
+    app: learning-platform
+    component: backend
+  ports:
+  - port: 80
+    targetPort: 8000
+  type: ClusterIP
+
+---
+# ═══════════════════════════════════════════════════════════════
+#  Frontend (React / Nginx)
+# ═══════════════════════════════════════════════════════════════
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: platform-frontend
+  labels:
+    app: learning-platform
+    component: frontend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: learning-platform
+      component: frontend
+  template:
+    metadata:
+      labels:
+        app: learning-platform
+        component: frontend
+    spec:
+      containers:
+      - name: frontend
+        image: registry.k8s.local/platform-frontend:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 80
+        resources:
+          limits:
+            cpu: 200m
+            memory: 128Mi
+          requests:
+            cpu: 50m
+            memory: 64Mi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: platform-frontend
+  labels:
+    app: learning-platform
+    component: frontend
+spec:
+  selector:
+    app: learning-platform
+    component: frontend
+  ports:
+  - port: 80
+    targetPort: 80
+  type: ClusterIP
+
+---
+# ═══════════════════════════════════════════════════════════════
+#  Ingress — routes platform.k8s.local
+#
+#  /api/*  → platform-backend (FastAPI)
+#  /*      → platform-frontend (React SPA)
+# ═══════════════════════════════════════════════════════════════
+
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: platform-ingress
+  labels:
+    app: learning-platform
+  annotations:
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    # The backend API path — strip nothing, pass as-is
+    # The frontend catches everything else (SPA routing)
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts:
+    - platform.k8s.local
+    secretName: platform-tls
+  rules:
+  - host: platform.k8s.local
+    http:
+      paths:
+      # Backend API — higher priority (longer path match)
+      - path: /api
+        pathType: Prefix
+        backend:
+          service:
+            name: platform-backend
+            port:
+              number: 80
+      # OpenAPI docs
+      - path: /docs
+        pathType: Prefix
+        backend:
+          service:
+            name: platform-backend
+            port:
+              number: 80
+      - path: /redoc
+        pathType: Prefix
+        backend:
+          service:
+            name: platform-backend
+            port:
+              number: 80
+      # Everything else → frontend SPA
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: platform-frontend
+            port:
+              number: 80

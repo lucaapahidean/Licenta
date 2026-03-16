@@ -1,0 +1,452 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { createFileRoute, Link } from "@tanstack/react-router"
+import { Plus, Trash2, UserPlus } from "lucide-react"
+import { useState } from "react"
+
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { LoadingButton } from "@/components/ui/loading-button"
+import { Skeleton } from "@/components/ui/skeleton"
+import useAuth from "@/hooks/useAuth"
+import useCustomToast from "@/hooks/useCustomToast"
+import { OpenAPI } from "@/client"
+
+export const Route = createFileRoute("/_layout/courses/$courseId")({
+  component: CourseDetail,
+})
+
+const apiFetch = (path: string, opts?: RequestInit) =>
+  fetch(`${OpenAPI.BASE}${path}`, {
+    ...opts,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${localStorage.getItem("access_token")}`,
+      ...opts?.headers,
+    },
+  }).then(async (r) => {
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({}))
+      throw new Error(body.detail || `Request failed: ${r.status}`)
+    }
+    return r.json()
+  })
+
+function CourseDetail() {
+  const { courseId } = Route.useParams()
+  const { user } = useAuth()
+  const queryClient = useQueryClient()
+  const { showSuccessToast, showErrorToast } = useCustomToast()
+  const isProfOrAdmin = user?.role === "professor" || user?.role === "admin"
+
+  const { data: course, isLoading } = useQuery({
+    queryKey: ["course", courseId],
+    queryFn: () => apiFetch(`/api/v1/courses/${courseId}`),
+  })
+
+  const { data: assignments } = useQuery({
+    queryKey: ["assignments", "course", courseId],
+    queryFn: () => apiFetch(`/api/v1/assignments/?course_id=${courseId}`),
+  })
+
+  const { data: enrollments } = useQuery({
+    queryKey: ["enrollments", courseId],
+    queryFn: () => apiFetch(`/api/v1/courses/${courseId}/enrollments/`),
+    enabled: isProfOrAdmin,
+  })
+
+  // ── Create Assignment Dialog ──────────────────────────────
+  const [createOpen, setCreateOpen] = useState(false)
+  const [newTitle, setNewTitle] = useState("")
+  const [newDesc, setNewDesc] = useState("")
+  const [newImage, setNewImage] = useState("")
+  const [newPoints, setNewPoints] = useState("100")
+  const [newDeadline, setNewDeadline] = useState("")
+
+  const createAssignment = useMutation({
+    mutationFn: () =>
+      apiFetch("/api/v1/assignments/", {
+        method: "POST",
+        body: JSON.stringify({
+          title: newTitle,
+          description: newDesc || undefined,
+          course_id: courseId,
+          image_name: newImage || undefined,
+          max_points: parseInt(newPoints),
+          deadline: newDeadline || undefined,
+        }),
+      }),
+    onSuccess: () => {
+      showSuccessToast("Assignment created")
+      setCreateOpen(false)
+      setNewTitle("")
+      setNewDesc("")
+      setNewImage("")
+      setNewPoints("100")
+      setNewDeadline("")
+      queryClient.invalidateQueries({
+        queryKey: ["assignments", "course", courseId],
+      })
+    },
+    onError: (err: Error) => showErrorToast(err.message),
+  })
+
+  // ── Unenroll Mutation ─────────────────────────────────────
+  const unenrollMutation = useMutation({
+    mutationFn: (studentId: string) =>
+      apiFetch(`/api/v1/courses/${courseId}/enrollments/${studentId}`, {
+        method: "DELETE",
+      }),
+    onSuccess: () => {
+      showSuccessToast("Student unenrolled")
+      queryClient.invalidateQueries({ queryKey: ["enrollments", courseId] })
+    },
+    onError: (err: Error) => showErrorToast(err.message),
+  })
+
+  if (isLoading) {
+    return <Skeleton className="h-64 rounded-xl" />
+  }
+
+  if (!course) {
+    return (
+      <div className="text-center py-12 text-muted-foreground">
+        Course not found.
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-8">
+      {/* Course Header */}
+      <div>
+        <div className="flex items-center gap-3 mb-1">
+          <Badge variant="secondary">{course.code}</Badge>
+          <span className="text-sm text-muted-foreground">
+            {course.academic_year} &middot; Semester {course.semester}
+          </span>
+        </div>
+        <h1 className="text-2xl font-bold tracking-tight">{course.name}</h1>
+        {course.description && (
+          <p className="text-muted-foreground mt-2">{course.description}</p>
+        )}
+      </div>
+
+      {/* Assignments */}
+      <div>
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-xl font-semibold">Assignments</h2>
+          {isProfOrAdmin && (
+            <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+              <DialogTrigger asChild>
+                <Button size="sm">
+                  <Plus className="mr-2 h-4 w-4" />
+                  New Assignment
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Create Assignment</DialogTitle>
+                  <DialogDescription>
+                    Create a new assignment for {course.name}.
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="grid gap-4 py-4">
+                  <div className="grid gap-2">
+                    <Label>Title</Label>
+                    <Input
+                      value={newTitle}
+                      onChange={(e) => setNewTitle(e.target.value)}
+                      placeholder="Array Sum"
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label>Description</Label>
+                    <Input
+                      value={newDesc}
+                      onChange={(e) => setNewDesc(e.target.value)}
+                      placeholder="Read N integers..."
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="grid gap-2">
+                      <Label>Workspace Image</Label>
+                      <Input
+                        value={newImage}
+                        onChange={(e) => setNewImage(e.target.value)}
+                        placeholder="c-basics"
+                      />
+                    </div>
+                    <div className="grid gap-2">
+                      <Label>Max Points</Label>
+                      <Input
+                        type="number"
+                        value={newPoints}
+                        onChange={(e) => setNewPoints(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <div className="grid gap-2">
+                    <Label>Deadline</Label>
+                    <Input
+                      type="datetime-local"
+                      value={newDeadline}
+                      onChange={(e) => setNewDeadline(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <DialogFooter>
+                  <DialogClose asChild>
+                    <Button variant="outline">Cancel</Button>
+                  </DialogClose>
+                  <LoadingButton
+                    onClick={() => createAssignment.mutate()}
+                    loading={createAssignment.isPending}
+                    disabled={!newTitle}
+                  >
+                    Create
+                  </LoadingButton>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          )}
+        </div>
+
+        {assignments?.data?.length === 0 ? (
+          <Card>
+            <CardContent className="py-8 text-center text-muted-foreground">
+              No assignments yet.
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="grid gap-3">
+            {assignments?.data?.map((a: any) => (
+              <Link key={a.id} to={`/assignments/${a.id}`}>
+                <Card className="hover:border-primary/50 transition-colors cursor-pointer">
+                  <CardHeader className="py-4">
+                    <div className="flex items-center justify-between">
+                      <CardTitle className="text-base">{a.title}</CardTitle>
+                      <div className="flex items-center gap-2">
+                        <Badge
+                          variant={
+                            a.status === "published" ? "default" : "outline"
+                          }
+                        >
+                          {a.status}
+                        </Badge>
+                        <span className="text-sm text-muted-foreground">
+                          {a.max_points} pts
+                        </span>
+                      </div>
+                    </div>
+                  </CardHeader>
+                </Card>
+              </Link>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Enrollments — professors only */}
+      {isProfOrAdmin && (
+        <div>
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-xl font-semibold">
+              Enrolled Students ({enrollments?.length || 0})
+            </h2>
+            <EnrollStudentsDialog
+              courseId={courseId}
+              enrolledIds={(enrollments || []).map((e: any) => e.student_id)}
+            />
+          </div>
+          {!enrollments || enrollments.length === 0 ? (
+            <Card>
+              <CardContent className="py-8 text-center text-muted-foreground">
+                No students enrolled yet. Click "Enroll Students" above to add
+                them.
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="grid gap-2">
+              {enrollments.map((e: any) => (
+                <div
+                  key={e.id}
+                  className="flex items-center justify-between p-3 rounded-lg border"
+                >
+                  <div>
+                    <span className="text-sm font-medium">
+                      {e.student_email || e.student_name || e.student_id}
+                    </span>
+                    <span className="text-xs text-muted-foreground ml-3">
+                      Enrolled{" "}
+                      {new Date(e.enrolled_at).toLocaleDateString()}
+                    </span>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-destructive"
+                    onClick={() => unenrollMutation.mutate(e.student_id)}
+                    disabled={unenrollMutation.isPending}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── Enroll Students Dialog ──────────────────────────────────
+
+function EnrollStudentsDialog({
+  courseId,
+  enrolledIds,
+}: {
+  courseId: string
+  enrolledIds: string[]
+}) {
+  const [open, setOpen] = useState(false)
+  const [selected, setSelected] = useState<string[]>([])
+  const queryClient = useQueryClient()
+  const { showSuccessToast, showErrorToast } = useCustomToast()
+
+  // Fetch all users — filter to students client-side
+  const { data: usersData, isLoading } = useQuery({
+    queryKey: ["all-users"],
+    queryFn: () => apiFetch("/api/v1/users/?limit=500"),
+    enabled: open,
+  })
+
+  const students = (usersData?.data || []).filter(
+    (u: any) => u.role === "student" && !enrolledIds.includes(u.id)
+  )
+
+  const enrollMutation = useMutation({
+    mutationFn: () =>
+      apiFetch(`/api/v1/courses/${courseId}/enrollments/`, {
+        method: "POST",
+        body: JSON.stringify({ student_ids: selected }),
+      }),
+    onSuccess: (data) => {
+      showSuccessToast(`${data.length} student(s) enrolled`)
+      setOpen(false)
+      setSelected([])
+      queryClient.invalidateQueries({ queryKey: ["enrollments", courseId] })
+    },
+    onError: (err: Error) => showErrorToast(err.message),
+  })
+
+  const toggle = (id: string) => {
+    setSelected((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    )
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button size="sm" variant="outline">
+          <UserPlus className="mr-2 h-4 w-4" />
+          Enroll Students
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Enroll Students</DialogTitle>
+          <DialogDescription>
+            Select students to add to this course.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="py-4 max-h-80 overflow-y-auto">
+          {isLoading ? (
+            <p className="text-sm text-muted-foreground text-center py-4">
+              Loading students...
+            </p>
+          ) : students.length === 0 ? (
+            <p className="text-sm text-muted-foreground text-center py-4">
+              No unenrolled students found. Create student accounts in the Admin
+              panel first.
+            </p>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {students.map((s: any) => (
+                <label
+                  key={s.id}
+                  className="flex items-center gap-3 p-2 rounded-md hover:bg-muted cursor-pointer"
+                >
+                  <Checkbox
+                    checked={selected.includes(s.id)}
+                    onCheckedChange={() => toggle(s.id)}
+                  />
+                  <div className="flex flex-col">
+                    <span className="text-sm font-medium">
+                      {s.full_name || s.email}
+                    </span>
+                    {s.full_name && (
+                      <span className="text-xs text-muted-foreground">
+                        {s.email}
+                      </span>
+                    )}
+                  </div>
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="outline">Cancel</Button>
+          </DialogClose>
+          <LoadingButton
+            onClick={() => enrollMutation.mutate()}
+            loading={enrollMutation.isPending}
+            disabled={selected.length === 0}
+          >
+            Enroll {selected.length > 0 ? `(${selected.length})` : ""}
+          </LoadingButton>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+// Re-export apiFetch for the dialog component (same scope)
+const apiFetchForDialog = (path: string, opts?: RequestInit) =>
+  fetch(`${OpenAPI.BASE}${path}`, {
+    ...opts,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${localStorage.getItem("access_token")}`,
+      ...opts?.headers,
+    },
+  }).then(async (r) => {
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({}))
+      throw new Error(body.detail || `Request failed: ${r.status}`)
+    }
+    return r.json()
+  })

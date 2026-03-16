@@ -1,0 +1,272 @@
+"""
+VS Code Manager HTTP Client
+
+Wraps every vscode-manager REST endpoint. The platform backend calls these
+instead of touching Kubernetes directly.
+
+The vscode-manager routes live under /api/* (matching client.py's DEFAULT_API_URL).
+The base_url includes /api so all path strings here match client.py exactly.
+"""
+
+import logging
+from typing import Any
+
+import httpx
+
+from app.core.config import settings
+
+logger = logging.getLogger(__name__)
+
+_client: httpx.AsyncClient | None = None
+
+
+def init_client() -> httpx.AsyncClient:
+    """Create the shared httpx client. Called once at startup."""
+    global _client
+    base = settings.VSCODE_MANAGER_URL.rstrip("/")
+    # Ensure /api suffix — the vscode-manager routes are under /api/*
+    # if not base.endswith("/api"):
+    #     base += "/api"
+    _client = httpx.AsyncClient(
+        base_url=base,
+        timeout=httpx.Timeout(connect=10.0, read=120.0, write=60.0, pool=10.0),
+        verify=False,  # internal cluster traffic
+    )
+    logger.info(f"VS Code Manager client initialized: {base}")
+    return _client
+
+
+async def close_client() -> None:
+    global _client
+    if _client:
+        await _client.aclose()
+        _client = None
+
+
+def get_client() -> httpx.AsyncClient:
+    if _client is None:
+        raise RuntimeError("VS Code Manager client not initialized")
+    return _client
+
+
+class VSCodeManagerError(Exception):
+    def __init__(self, status_code: int, detail: str):
+        self.status_code = status_code
+        self.detail = detail
+        super().__init__(f"vscode-manager error {status_code}: {detail}")
+
+
+def _check_response(resp: httpx.Response) -> dict | list | str:
+    if resp.status_code >= 400:
+        try:
+            body = resp.json()
+            detail = body.get("detail", resp.text)
+        except Exception:
+            detail = resp.text
+        raise VSCodeManagerError(resp.status_code, detail)
+    try:
+        return resp.json()
+    except Exception:
+        return resp.text
+
+
+# ═══════════════════════════════════════════════════════════════
+#  Workspace Images  (ws-*)
+# ═══════════════════════════════════════════════════════════════
+
+async def build_image(workspace_tar: bytes, image_name: str) -> dict:
+    """POST /images/build — Build a devcontainer image."""
+    client = get_client()
+    resp = await client.post(
+        "/images/build",
+        files={"workspace": ("workspace.tar.gz", workspace_tar, "application/gzip")},
+        data={"image_name": image_name},
+    )
+    return _check_response(resp)
+
+
+async def list_images() -> list[dict]:
+    """GET /images — List all workspace images."""
+    client = get_client()
+    resp = await client.get("/images")
+    return _check_response(resp)
+
+
+async def get_image_info(image_name: str) -> dict:
+    """GET /images/{name} — Get image details."""
+    client = get_client()
+    resp = await client.get(f"/images/{image_name}")
+    return _check_response(resp)
+
+
+async def delete_image(image_name: str) -> dict:
+    """DELETE /images/{name} — Delete a workspace image."""
+    client = get_client()
+    resp = await client.delete(f"/images/{image_name}")
+    return _check_response(resp)
+
+
+# ═══════════════════════════════════════════════════════════════
+#  Instances  (inst-*)
+# ═══════════════════════════════════════════════════════════════
+
+async def create_instance(
+    user_id: str, image_name: str, storage_size: str = "2Gi"
+) -> dict:
+    """POST /instances — Launch a VS Code Server instance."""
+    client = get_client()
+    resp = await client.post(
+        "/instances",
+        data={
+            "user_id": user_id,
+            "image_name": image_name,
+            "storage_size": storage_size,
+        },
+    )
+    return _check_response(resp)
+
+
+async def list_instances(user_id: str | None = None) -> list[dict]:
+    """GET /instances — List running instances."""
+    client = get_client()
+    params = {}
+    if user_id:
+        params["user_id"] = user_id
+    resp = await client.get("/instances", params=params)
+    return _check_response(resp)
+
+
+async def get_instance_status(instance_id: str) -> dict:
+    """GET /instances/{id} — Get instance status."""
+    client = get_client()
+    resp = await client.get(f"/instances/{instance_id}")
+    return _check_response(resp)
+
+
+async def get_instance_logs(instance_id: str, lines: int = 50) -> dict:
+    """GET /instances/{id}/logs — Get instance pod logs."""
+    client = get_client()
+    resp = await client.get(
+        f"/instances/{instance_id}/logs", params={"lines": lines}
+    )
+    return _check_response(resp)
+
+
+async def delete_instance(instance_id: str) -> dict:
+    """DELETE /instances/{id} — Stop and delete an instance."""
+    client = get_client()
+    resp = await client.delete(f"/instances/{instance_id}")
+    return _check_response(resp)
+
+
+async def delete_shared_storage(user_id: str) -> dict:
+    """DELETE /shared/{user_id} — Delete shared storage PVC."""
+    client = get_client()
+    resp = await client.delete(f"/shared/{user_id}")
+    return _check_response(resp)
+
+
+# ═══════════════════════════════════════════════════════════════
+#  Evaluations  (eval-*)
+# ═══════════════════════════════════════════════════════════════
+
+async def upload_evaluation(
+    assignment_id: str, evaluation_tar: bytes, image_name: str
+) -> dict:
+    """POST /evaluations/{id} — Upload evaluation bundle."""
+    client = get_client()
+    resp = await client.post(
+        f"/evaluations/{assignment_id}",
+        files={"bundle": ("evaluation.tar.gz", evaluation_tar, "application/gzip")},
+        data={"image_name": image_name},
+    )
+    return _check_response(resp)
+
+
+async def get_evaluation_info(assignment_id: str) -> dict:
+    """GET /evaluations/{id} — Get evaluation metadata."""
+    client = get_client()
+    resp = await client.get(f"/evaluations/{assignment_id}")
+    return _check_response(resp)
+
+
+async def list_evaluations() -> list[dict]:
+    """GET /evaluations — List all evaluation bundles."""
+    client = get_client()
+    resp = await client.get("/evaluations")
+    return _check_response(resp)
+
+
+async def delete_evaluation(assignment_id: str) -> dict:
+    """DELETE /evaluations/{id} — Delete evaluation bundle."""
+    client = get_client()
+    resp = await client.delete(f"/evaluations/{assignment_id}")
+    return _check_response(resp)
+
+
+# ═══════════════════════════════════════════════════════════════
+#  Submissions  (sub-*)
+# ═══════════════════════════════════════════════════════════════
+
+async def create_submission(assignment_id: str, instance_id: str) -> dict:
+    """POST /submissions — Submit code from instance for evaluation."""
+    client = get_client()
+    resp = await client.post(
+        "/submissions",
+        data={
+            "assignment_id": assignment_id,
+            "instance_id": instance_id,
+        },
+    )
+    return _check_response(resp)
+
+
+async def get_submission_status(submission_id: str) -> dict:
+    """GET /submissions/{id}/status — Quick status check."""
+    client = get_client()
+    resp = await client.get(f"/submissions/{submission_id}/status")
+    return _check_response(resp)
+
+
+async def get_submission_result(submission_id: str) -> dict:
+    """GET /submissions/{id} — Full evaluation report."""
+    client = get_client()
+    resp = await client.get(f"/submissions/{submission_id}")
+    return _check_response(resp)
+
+
+async def get_submission_logs(submission_id: str, lines: int = 200) -> dict:
+    """GET /submissions/{id}/logs — Raw evaluation job logs."""
+    client = get_client()
+    resp = await client.get(
+        f"/submissions/{submission_id}/logs", params={"lines": lines}
+    )
+    return _check_response(resp)
+
+
+async def list_submissions(
+    user_id: str | None = None, assignment_id: str | None = None
+) -> list[dict]:
+    """GET /submissions — List submissions."""
+    client = get_client()
+    params: dict[str, str] = {}
+    if user_id:
+        params["user_id"] = user_id
+    if assignment_id:
+        params["assignment_id"] = assignment_id
+    resp = await client.get("/submissions", params=params)
+    return _check_response(resp)
+
+
+# ═══════════════════════════════════════════════════════════════
+#  Health Check
+# ═══════════════════════════════════════════════════════════════
+
+async def health_check() -> dict:
+    """Check if the vscode-manager is reachable."""
+    client = get_client()
+    try:
+        resp = await client.get("/health")
+        return _check_response(resp)
+    except Exception as e:
+        return {"status": "unreachable", "error": str(e)}
