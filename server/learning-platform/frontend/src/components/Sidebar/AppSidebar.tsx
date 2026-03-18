@@ -3,7 +3,6 @@ import {
   ClipboardList,
   Container,
   Home,
-  LayoutDashboard,
   Users,
 } from "lucide-react"
 
@@ -38,7 +37,6 @@ const adminItems: Item[] = [
   { icon: ClipboardList, title: "Assignments", path: "/assignments" },
   { icon: Container, title: "Workspaces", path: "/workspaces" },
   { icon: Users, title: "Admin", path: "/admin" },
-  { icon: LayoutDashboard, title: "System", path: "/system" },
 ]
 
 export function AppSidebar() {

@@ -85,7 +85,7 @@ async def create_submission(
 
 
 @router.get("/", response_model=SubmissionsPublic)
-def list_submissions(
+async def list_submissions(
     session: SessionDep, current_user: CurrentUser,
     assignment_id: uuid.UUID | None = None,
     skip: int = 0, limit: int = 100,
@@ -109,6 +109,12 @@ def list_submissions(
 
     count = session.exec(cnt).one()
     data = session.exec(base.offset(skip).limit(limit).order_by(col(Submission.submitted_at).desc())).all()
+
+    # Sync pending/running submissions from vscode-manager
+    for sub in data:
+        if sub.status in (SubmissionStatus.PENDING, SubmissionStatus.RUNNING):
+            await _sync_submission_status(session, sub)
+
     return SubmissionsPublic(data=data, count=count)
 
 

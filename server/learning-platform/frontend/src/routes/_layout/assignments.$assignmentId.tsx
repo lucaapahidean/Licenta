@@ -103,10 +103,21 @@ function AssignmentDetail() {
   // Check if student already has a running instance
   const existingInstance = instances?.find?.((i: any) => i.status === "Running")
 
+  // Fetch full instance details (including URL) when a running instance exists
+  const { data: instanceDetail } = useQuery({
+    queryKey: ["instance-detail", existingInstance?.instance_id],
+    queryFn: () =>
+      api(`/api/v1/workspaces/instances/${existingInstance!.instance_id}`),
+    enabled: !!existingInstance && !activeInstance,
+  })
+
   const effectiveInstance =
     activeInstance ||
     (existingInstance
-      ? { id: existingInstance.instance_id, url: existingInstance.url || "" }
+      ? {
+          id: existingInstance.instance_id,
+          url: instanceDetail?.url || "",
+        }
       : null)
 
   // ── Mutations ─────────────────────────────────────────────

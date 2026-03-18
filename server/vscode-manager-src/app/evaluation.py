@@ -642,19 +642,18 @@ echo "=== Evaluation Job Complete ==="
 
     # Set ownerReferences on all ConfigMaps so they are automatically
     # garbage-collected when the Job is deleted (by ttlSecondsAfterFinished)
-    owner_ref = client.V1OwnerReference(
-        api_version="batch/v1",
-        kind="Job",
-        name=created_job.metadata.name,
-        uid=created_job.metadata.uid,
-        block_owner_deletion=True,
-    )
+    owner_ref = {
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "name": created_job.metadata.name,
+        "uid": created_job.metadata.uid,
+        "blockOwnerDeletion": True,
+    }
     for cm_name in [source_cm_name, runner_cm_name, entrypoint_cm_name]:
         core_v1_api.patch_namespaced_config_map(
             cm_name, NAMESPACE,
-            {"metadata": {"ownerReferences": [owner_ref.to_dict()]}}
+            {"metadata": {"ownerReferences": [owner_ref]}}
         )
-
     return job_name
 
 

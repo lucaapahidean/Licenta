@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button"
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
@@ -240,7 +239,7 @@ function CourseDetail() {
         ) : (
           <div className="grid gap-3">
             {assignments?.data?.map((a: any) => (
-              <Link key={a.id} to={`/assignments/${a.id}`}>
+              <Link key={a.id} to="/assignments/$assignmentId" params={{ assignmentId: a.id }}> 
                 <Card className="hover:border-primary/50 transition-colors cursor-pointer">
                   <CardHeader className="py-4">
                     <div className="flex items-center justify-between">
@@ -433,20 +432,3 @@ function EnrollStudentsDialog({
     </Dialog>
   )
 }
-
-// Re-export apiFetch for the dialog component (same scope)
-const apiFetchForDialog = (path: string, opts?: RequestInit) =>
-  fetch(`${OpenAPI.BASE}${path}`, {
-    ...opts,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${localStorage.getItem("access_token")}`,
-      ...opts?.headers,
-    },
-  }).then(async (r) => {
-    if (!r.ok) {
-      const body = await r.json().catch(() => ({}))
-      throw new Error(body.detail || `Request failed: ${r.status}`)
-    }
-    return r.json()
-  })

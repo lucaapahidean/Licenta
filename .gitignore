@@ -1,2 +1,4 @@
 *.crt
 *.key
+*.swp
+*.tar.gz
