@@ -2,15 +2,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, Link } from "@tanstack/react-router"
 import { Plus, Trash2, UserPlus } from "lucide-react"
 import { useState } from "react"
-
+import { OpenAPI } from "@/client"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
@@ -28,7 +23,6 @@ import { LoadingButton } from "@/components/ui/loading-button"
 import { Skeleton } from "@/components/ui/skeleton"
 import useAuth from "@/hooks/useAuth"
 import useCustomToast from "@/hooks/useCustomToast"
-import { OpenAPI } from "@/client"
 
 export const Route = createFileRoute("/_layout/courses/$courseId")({
   component: CourseDetail,
@@ -90,7 +84,7 @@ function CourseDetail() {
           description: newDesc || undefined,
           course_id: courseId,
           image_name: newImage || undefined,
-          max_points: parseInt(newPoints),
+          max_points: parseInt(newPoints, 10),
           deadline: newDeadline || undefined,
         }),
       }),
@@ -239,7 +233,11 @@ function CourseDetail() {
         ) : (
           <div className="grid gap-3">
             {assignments?.data?.map((a: any) => (
-              <Link key={a.id} to="/assignments/$assignmentId" params={{ assignmentId: a.id }}> 
+              <Link
+                key={a.id}
+                to="/assignments/$assignmentId"
+                params={{ assignmentId: a.id }}
+              >
                 <Card className="hover:border-primary/50 transition-colors cursor-pointer">
                   <CardHeader className="py-4">
                     <div className="flex items-center justify-between">
@@ -296,8 +294,7 @@ function CourseDetail() {
                       {e.student_email || e.student_name || e.student_id}
                     </span>
                     <span className="text-xs text-muted-foreground ml-3">
-                      Enrolled{" "}
-                      {new Date(e.enrolled_at).toLocaleDateString()}
+                      Enrolled {new Date(e.enrolled_at).toLocaleDateString()}
                     </span>
                   </div>
                   <Button
@@ -341,7 +338,7 @@ function EnrollStudentsDialog({
   })
 
   const students = (usersData?.data || []).filter(
-    (u: any) => u.role === "student" && !enrolledIds.includes(u.id)
+    (u: any) => u.role === "student" && !enrolledIds.includes(u.id),
   )
 
   const enrollMutation = useMutation({
@@ -361,7 +358,7 @@ function EnrollStudentsDialog({
 
   const toggle = (id: string) => {
     setSelected((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
     )
   }
 

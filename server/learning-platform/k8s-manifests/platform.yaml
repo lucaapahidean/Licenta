@@ -4,15 +4,25 @@
 #  Deploy with: kubectl apply -f platform.yaml
 #
 #  This creates:
-#    1. PostgreSQL StatefulSet + Service (persistent data)
+#    1. PostgreSQL Deployment + Service (persistent data)
 #    2. Platform Backend Deployment + Service
 #    3. Platform Frontend Deployment + Service
 #    4. Ingress routing platform.k8s.local to both services
 #
 #  Prerequisites:
-#    - TLS secret "platform-tls" must exist (see SETUP_GUIDE.md)
+#    - TLS secret "platform-tls" must exist
+#    - Secret "platform-secrets" must be created manually (see below)
 #    - Backend image at registry.k8s.local/platform-backend:latest
 #    - Frontend image at registry.k8s.local/platform-frontend:latest
+#
+#  Create the secrets before first deploy:
+#
+#    kubectl create secret generic platform-secrets \
+#      --from-literal=POSTGRES_PASSWORD='<strong-password>' \
+#      --from-literal=SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" \
+#      --from-literal=FIRST_SUPERUSER='admin@example.com' \
+#      --from-literal=FIRST_SUPERUSER_PASSWORD='<strong-password>'
+#
 # ═══════════════════════════════════════════════════════════════
 
 # ── ConfigMap: shared environment variables ─────────────────
@@ -34,30 +44,6 @@ data:
   VSCODE_EXTERNAL_DOMAIN: "vscode.k8s.local"
   BACKEND_CORS_ORIGINS: "https://platform.k8s.local"
   FRONTEND_HOST: "https://platform.k8s.local"
-
----
-# ── Secret: sensitive values ────────────────────────────────
-# In production, use sealed-secrets or external secrets manager.
-# For initial setup, create manually:
-#   kubectl create secret generic platform-secrets \
-#     --from-literal=POSTGRES_PASSWORD=<strong-password> \
-#     --from-literal=SECRET_KEY=<generated-token> \
-#     --from-literal=FIRST_SUPERUSER=admin@example.com \
-#     --from-literal=FIRST_SUPERUSER_PASSWORD=<strong-password>
-#
-# Or apply this file with default values (change for production!):
-apiVersion: v1
-kind: Secret
-metadata:
-  name: platform-secrets
-  labels:
-    app: learning-platform
-type: Opaque
-stringData:
-  POSTGRES_PASSWORD: "changethis-in-production"
-  SECRET_KEY: "changethis-in-production"
-  FIRST_SUPERUSER: "admin@example.com"
-  FIRST_SUPERUSER_PASSWORD: "changethis"
 
 ---
 # ═══════════════════════════════════════════════════════════════

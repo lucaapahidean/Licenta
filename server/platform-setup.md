@@ -1,163 +1,26 @@
-# Platform Setup Guide (k8s-server, no Docker Compose)
+# Learning Platform — Setup & Deployment Guide
 
-## 2. Install Development Tools on k8s-server
+This guide covers building and deploying the Learning Platform on the Kubernetes cluster established in `../setup.md`. All components run inside the cluster — there is no local development server workflow.
 
-You already have buildah/podman/skopeo. You also need:
+## Prerequisites
+
+- Kubernetes cluster running with Ingress and MetalLB (see `../setup.md`)
+- `vscode-manager` deployed (see `../vscode-setup.md`)
+- `buildah` available on k8s-server
+- `uv` (Python), `bun` (frontend tooling) installed on k8s-server
 
 ```bash
-# Python environment manager (if not already installed)
+# Install if not already present
 curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# Node.js + Bun (for frontend build and client generation)
 sudo dnf install -y nodejs npm
 npm install -g bun
 ```
 
-Verify:
-```bash
-uv --version
-bun --version
-node --version
-```
-
 ---
 
-## 5. Deploy PostgreSQL to the Cluster
+## 1. TLS Certificate
 
-```bash
-cd ~/server/learning-platform
-kubectl apply -f k8s-manifests/platform.yaml
-
-# Wait for PostgreSQL to be ready
-kubectl get pods -l component=database -w
-```
-
-For development, port-forward PostgreSQL to localhost:
-
-```bash
-kubectl port-forward svc/platform-db 5432:5432 &
-```
-
----
-
-## 6. Set Up the Backend for Development
-
-```bash
-cd ~/server/learning-platform/backend
-uv sync
-source .venv/bin/activate
-
-# Port-forward vscode-manager for local dev
-kubectl port-forward svc/vscode-manager-service 8080:80 &
-
-# Temporarily set local dev URLs in .env:
-#   POSTGRES_SERVER=localhost
-#   VSCODE_MANAGER_URL=http://localhost:8080
-# (The .env already has POSTGRES_SERVER=localhost by default)
-```
-
-Edit `.env` and set `VSCODE_MANAGER_URL=http://localhost:8080` for local dev.
-
-```bash
-# Generate the initial migration
-alembic revision --autogenerate -m "Initial domain models"
-alembic upgrade head
-
-# Seed the admin user
-python app/initial_data.py
-
-# Start the dev server (auto-reloads on code changes)
-fastapi dev app/main.py
-```
-
-Backend running at http://localhost:8000 — verify at http://localhost:8000/docs
-
----
-
-## 7. Generate the Frontend Client
-
-This imports the FastAPI app as a Python module and extracts the OpenAPI schema.
-No running server or database connection needed — just the Python environment.
-
-```bash
-cd ~/server/learning-platform/frontend
-bun install
-cd ..
-
-bash scripts/generate-client.sh
-```
-
----
-
-## 8. Frontend Development
-
-```bash
-cd ~/server/learning-platform/frontend
-echo "VITE_API_URL=http://localhost:8000" > .env
-bun run dev
-```
-
-Frontend at http://localhost:5173. From k8s-client, access via SSH tunnel
-or navigate to http://10.10.10.10:5173.
-
----
-
-## 9. Daily Development Workflow
-
-```bash
-# Terminal 1: Port-forwards
-kubectl port-forward svc/platform-db 5432:5432 &
-kubectl port-forward svc/vscode-manager-service 8080:80 &
-
-# Terminal 2: Backend (auto-reloads)
-cd ~/server/learning-platform/backend
-source .venv/bin/activate
-fastapi dev app/main.py
-
-# Terminal 3: Frontend (auto-reloads)
-cd ~/server/learning-platform/frontend
-bun run dev
-```
-
-After changing models:
-```bash
-alembic revision --autogenerate -m "Description"
-alembic upgrade head
-```
-
-After changing routes:
-```bash
-bash scripts/generate-client.sh
-```
-
----
-
-## 10. Production Build & Deploy
-
-### 10.1 Reset .env for production
-
-```bash
-# In .env, set cluster-internal URLs:
-VSCODE_MANAGER_URL=http://vscode-manager-service.default.svc.cluster.local:80
-POSTGRES_SERVER=platform-db
-```
-
-### 10.2 Build and push images
-
-```bash
-cd ~/server/learning-platform
-
-# Backend (build from project root — Dockerfile expects this context)
-buildah bud -f backend/Dockerfile -t platform-backend:latest .
-buildah push platform-backend:latest docker://registry.k8s.local/platform-backend:latest
-
-# Frontend
-buildah bud -f frontend/Dockerfile -t platform-frontend:latest . \
-  --build-arg VITE_API_URL=https://platform.k8s.local
-buildah push platform-frontend:latest docker://registry.k8s.local/platform-frontend:latest
-```
-
-### 10.3 TLS Certificate
+Generate a certificate for `platform.k8s.local` and create the K8s secret:
 
 ```bash
 openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
@@ -166,15 +29,21 @@ openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
   -addext "subjectAltName=DNS:platform.k8s.local,IP:10.10.10.50"
 
 kubectl create secret tls platform-tls --key=platform.key --cert=platform.crt
+```
 
+Trust the certificate on **k8s-server**:
+
+```bash
 sudo cp platform.crt /etc/pki/ca-trust/source/anchors/platform.crt
 sudo update-ca-trust
 echo "10.10.10.50 platform.k8s.local" | sudo tee -a /etc/hosts
 ```
 
-On k8s-client, copy the cert and trust it the same way. Add the hosts entry.
+Repeat on **k8s-client**: copy the cert over, run the same trust and hosts commands.
 
-### 10.4 Create secrets
+---
+
+## 2. Create Secrets
 
 ```bash
 kubectl create secret generic platform-secrets \
@@ -185,20 +54,170 @@ kubectl create secret generic platform-secrets \
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-### 10.5 Deploy
+---
+
+## 3. Build and Push Images
+
+All builds happen from the project root since the Dockerfiles expect that context.
+
+```bash
+cd ~/Project/learning-platform
+
+# Backend
+buildah bud -f backend/Dockerfile -t platform-backend:latest .
+buildah push platform-backend:latest docker://registry.k8s.local/platform-backend:latest
+
+# Frontend
+buildah bud -f frontend/Dockerfile --build-arg VITE_API_URL=https://platform.k8s.local \
+  -t platform-frontend:latest .
+buildah push platform-frontend:latest docker://registry.k8s.local/platform-frontend:latest
+```
+
+---
+
+## 4. Deploy
 
 ```bash
 kubectl apply -f k8s-manifests/platform.yaml
+```
+
+This creates PostgreSQL, the backend (with an init container that runs migrations and seeds the admin user), the frontend, and the Ingress routing for `platform.k8s.local`.
+
+Wait for everything to come up:
+
+```bash
 kubectl get pods -l app=learning-platform -w
 ```
 
-The init container runs `scripts/prestart.sh` which handles migrations and seeding.
+Expected steady state:
 
-### 10.6 Deploy updates
+```
+platform-backend-...    1/1     Running
+platform-db-...         1/1     Running
+platform-frontend-...   1/1     Running
+```
+
+The platform is accessible at **https://platform.k8s.local**.
+
+---
+
+## 5. Deploying Updates
+
+### Backend changes
 
 ```bash
-# After code changes — rebuild and restart
+cd ~/Project/learning-platform
 buildah bud -f backend/Dockerfile -t platform-backend:latest .
 buildah push platform-backend:latest docker://registry.k8s.local/platform-backend:latest
 kubectl rollout restart deployment/platform-backend
+```
+
+The init container automatically runs `alembic upgrade head` and seeds data on every restart, so new migrations are applied automatically.
+
+### Frontend changes
+
+If routes or models changed, regenerate the client first:
+
+```bash
+cd ~/Project/learning-platform/backend
+uv sync
+cd ~/Project/learning-platform
+bash scripts/generate-client.sh
+```
+
+Then rebuild and redeploy:
+
+```bash
+buildah bud -f frontend/Dockerfile --build-arg VITE_API_URL=https://platform.k8s.local \
+  -t platform-frontend:latest .
+buildah push platform-frontend:latest docker://registry.k8s.local/platform-frontend:latest
+kubectl rollout restart deployment/platform-frontend
+```
+
+### Database migrations
+
+After changing SQLModel models in `backend/app/models.py`:
+
+```bash
+cd ~/Project/learning-platform/backend
+uv sync
+source ../.venv/bin/activate
+
+# Port-forward the database temporarily
+kubectl port-forward svc/platform-db 5432:5432 &
+
+# Generate migration (uses POSTGRES_SERVER=localhost from .env)
+POSTGRES_SERVER=localhost alembic revision --autogenerate -m "Description of change"
+
+# Stop the port-forward
+kill %1
+```
+
+The migration file is committed to git. It will be applied automatically on the next backend deployment via the init container.
+
+---
+
+## 6. Troubleshooting
+
+### Check pod logs
+
+```bash
+kubectl logs deployment/platform-backend
+kubectl logs deployment/platform-frontend
+kubectl logs deployment/platform-db
+```
+
+### Check init container (migration) logs
+
+```bash
+# Find the backend pod name
+kubectl get pods -l component=backend
+
+# View init container logs
+kubectl logs <pod-name> -c migrate
+```
+
+### Restart everything
+
+```bash
+kubectl rollout restart deployment/platform-backend
+kubectl rollout restart deployment/platform-frontend
+```
+
+### Reset the database
+
+```bash
+kubectl delete pvc platform-db-pvc
+kubectl rollout restart deployment/platform-db
+# Wait for DB to come up, then restart backend to re-run migrations
+kubectl rollout restart deployment/platform-backend
+```
+
+### Delete everything for a hard reset
+
+Delete deployments, services, ingresses
+
+```bash
+kubectl delete deployment platform-backend platform-frontend platform-db
+kubectl delete service platform-backend platform-frontend platform-db
+kubectl delete ingress platform-ingress 2>/dev/null
+```
+
+Delete configmaps and secrets
+
+```bash
+kubectl delete configmap platform-config 2>/dev/null
+kubectl delete secret platform-secrets 2>/dev/null
+```
+
+Delete the database PVC (THIS DESTROYS ALL DATA)
+
+```bash
+kubectl delete pvc platform-db-pvc 2>/dev/null
+```
+
+Verify everything is gone
+
+```bash
+kubectl get all,pvc,configmap,secret,ingress | grep platform
 ```

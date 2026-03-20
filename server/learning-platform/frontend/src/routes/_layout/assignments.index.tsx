@@ -101,7 +101,11 @@ function Assignments() {
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
           {data?.data?.map((a: any) => (
-            <Link key={a.id} to="/assignments/$assignmentId" params={{ assignmentId: a.id }}> 
+            <Link
+              key={a.id}
+              to="/assignments/$assignmentId"
+              params={{ assignmentId: a.id }}
+            >
               <Card className="hover:border-primary/50 transition-colors cursor-pointer">
                 <CardHeader className="pb-3">
                   <div className="flex items-center justify-between">

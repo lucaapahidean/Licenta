@@ -171,11 +171,17 @@ RUN mkdir -p /root/.local/bin && \\
     curl -L "https://update.code.visualstudio.com/1.106.3/cli-linux-x64/stable" | tar xz -C /root/.local/bin && \\
     chmod +x /root/.local/bin/code
 
-# 3. Pre-download VS Code Server binary (skip download at startup)
-RUN COMMIT="ce099c1ed25d9eb3076c11e4a280f3eb52b4fbeb" && \\
-    mkdir -p /root/.vscode/cli/serve-web/\\$COMMIT && \\
-    echo "Downloading VS Code Server commit \\$COMMIT..." && \\
-    curl -L "https://update.code.visualstudio.com/commit:\\$COMMIT/server-linux-x64-web/stable" | tar xz -C /root/.vscode/cli/serve-web/\\$COMMIT --strip-components=1
+# 3. Pre-download VS Code Server binary (let CLI fetch it during build)
+RUN /root/.local/bin/code serve-web --accept-server-license-terms \\
+    --host 127.0.0.1 --port 58000 --without-connection-token & \\
+    for i in \\$(seq 1 30); do curl -s http://127.0.0.1:58000/ >/dev/null 2>&1 && break; sleep 1; done; \\
+    curl -s http://127.0.0.1:58000/ >/dev/null 2>&1; \\
+    for i in \\$(seq 1 180); do \\
+        ls -d /root/.vscode/cli/serve-web/*/node 2>/dev/null | grep -qv staging && break; \\
+        sleep 1; \\
+    done; \\
+    kill %1 2>/dev/null; wait 2>/dev/null; \\
+    ls /root/.vscode/cli/serve-web/*/node && echo "Pre-download complete!"
 
 # 4. Apply Settings
 RUN mkdir -p /root/.vscode-server/data/Machine
@@ -261,14 +267,20 @@ kill $DOCKERD_PID 2>/dev/null || true
                             volume_mounts=[
                                 client.V1VolumeMount(name="workspace-source", mount_path="/workspace-source", read_only=True),
                                 client.V1VolumeMount(name="workspace-build", mount_path="/workspace-build"),
-                                client.V1VolumeMount(name="script", mount_path="/scripts")
+                                client.V1VolumeMount(name="script", mount_path="/scripts"),
+                                client.V1VolumeMount(name="docker-data", mount_path="/var/lib/docker"),
                             ],
-                            security_context=client.V1SecurityContext(privileged=True)
+                            security_context=client.V1SecurityContext(privileged=True),
+                            resources=client.V1ResourceRequirements(
+                                requests={"ephemeral-storage": "5Gi"},
+                                limits={"ephemeral-storage": "10Gi"},
+                            ),
                         )
                     ],
                     volumes=[
                         client.V1Volume(name="workspace-source", config_map=client.V1ConfigMapVolumeSource(name=cm_name)),
                         client.V1Volume(name="workspace-build", empty_dir=client.V1EmptyDirVolumeSource()),
+                        client.V1Volume(name="docker-data", empty_dir=client.V1EmptyDirVolumeSource()),
                         client.V1Volume(name="script", config_map=client.V1ConfigMapVolumeSource(name=script_cm_name, default_mode=0o755))
                     ]
                 )
@@ -648,7 +660,7 @@ import urllib.request
 import urllib.error
 
 # Platform-internal images — hidden from ws-list, protected from ws-delete
-INTERNAL_IMAGES = {"vscode-manager", "devcontainer-builder"}
+INTERNAL_IMAGES = {"vscode-manager", "devcontainer-builder", "alpine"}
 
 def _registry_get(path: str):
     """Make a GET request to the internal Docker registry API."""

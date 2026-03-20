@@ -176,7 +176,15 @@ function CreateCourseDialog() {
                     <FormItem>
                       <FormLabel>Semester</FormLabel>
                       <FormControl>
-                        <Input type="number" min={1} max={2} {...field} onChange={(e) => field.onChange(e.target.valueAsNumber)} /> 
+                        <Input
+                          type="number"
+                          min={1}
+                          max={2}
+                          {...field}
+                          onChange={(e) =>
+                            field.onChange(e.target.valueAsNumber)
+                          }
+                        />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -250,7 +258,11 @@ function Courses() {
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {data?.data?.map((course: any) => (
-            <Link key={course.id} to="/courses/$courseId" params={{ courseId: course.id }}> 
+            <Link
+              key={course.id}
+              to="/courses/$courseId"
+              params={{ courseId: course.id }}
+            >
               <Card className="hover:border-primary/50 transition-colors cursor-pointer">
                 <CardHeader>
                   <div className="flex items-center justify-between">
