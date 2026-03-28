@@ -660,14 +660,18 @@ import urllib.request
 import urllib.error
 
 # Platform-internal images — hidden from ws-list, protected from ws-delete
-INTERNAL_IMAGES = {"vscode-manager", "devcontainer-builder", "alpine"}
+INTERNAL_IMAGES = {"vscode-manager", "devcontainer-builder", "alpine", "platform-backend", "platform-frontend"}
 
 def _registry_get(path: str):
     """Make a GET request to the internal Docker registry API."""
     url = f"http://{INTERNAL_REGISTRY}/v2{path}"
     try:
         req = urllib.request.Request(url)
-        req.add_header("Accept", "application/vnd.docker.distribution.manifest.v2+json")
+        req.add_header("Accept",
+            "application/vnd.docker.distribution.manifest.v2+json, "
+            "application/vnd.oci.image.manifest.v1+json, "
+            "application/vnd.oci.image.index.v1+json"
+        )
         with urllib.request.urlopen(req, timeout=5) as resp:
             import json as _json
             return _json.loads(resp.read().decode())
@@ -786,7 +790,11 @@ def delete_image(image_name: str):
             # Get the manifest digest
             url = f"http://{INTERNAL_REGISTRY}/v2/{safe_name}/manifests/{tag}"
             req = urllib.request.Request(url, method="GET")
-            req.add_header("Accept", "application/vnd.docker.distribution.manifest.v2+json")
+            req.add_header("Accept",
+                "application/vnd.docker.distribution.manifest.v2+json, "
+                "application/vnd.oci.image.manifest.v1+json, "
+                "application/vnd.oci.image.index.v1+json"
+            )
             with urllib.request.urlopen(req, timeout=5) as resp:
                 digest = resp.headers.get("Docker-Content-Digest")
 
