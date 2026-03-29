@@ -1,6 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
-import { FileCode, Loader2, Plus, Server, Square, Trash2 } from "lucide-react"
+import {
+  CheckCircle,
+  ChevronDown,
+  ChevronUp,
+  FileCode,
+  Hammer,
+  Loader2,
+  Plus,
+  Server,
+  Square,
+  Trash2,
+  XCircle,
+} from "lucide-react"
 import { useRef, useState } from "react"
 import { OpenAPI } from "@/client"
 import { Badge } from "@/components/ui/badge"
@@ -58,24 +70,58 @@ function WorkspacesPage() {
         </p>
       </div>
 
+      {isProfessor && <BuildSection />}
       {isProfessor && <ImageSection />}
       <InstanceSection />
     </div>
   )
 }
 
-// ── Image Management ──────────────────────────────────────────
+// ── Build Status Section ──────────────────────────────────────
 
-function ImageSection() {
+function BuildSection() {
   const qc = useQueryClient()
   const { showSuccessToast, showErrorToast } = useCustomToast()
   const fileRef = useRef<HTMLInputElement>(null)
   const [imageName, setImageName] = useState("")
 
-  const { data: images, isLoading } = useQuery({
-    queryKey: ["workspace-images"],
-    queryFn: () => api("/api/v1/workspaces/images"),
+  // Poll builds — fast when there are active builds, slow otherwise
+  const { data: builds } = useQuery({
+    queryKey: ["workspace-builds"],
+    queryFn: () => api("/api/v1/workspaces/builds"),
+    refetchInterval: (query) => {
+      const data = query.state.data as any[] | undefined
+      const hasActive = data?.some(
+        (b: any) => b.status === "Running" || b.status === "Pending",
+      )
+      return hasActive ? 3000 : 30000
+    },
   })
+
+  // When a build completes, refresh the images list
+  const prevBuildsRef = useRef<Record<string, string>>({})
+  if (builds) {
+    const currentMap: Record<string, string> = {}
+    for (const b of builds as any[]) {
+      currentMap[b.job_name] = b.status
+      const prev = prevBuildsRef.current[b.job_name]
+      if (prev && prev !== b.status && b.status === "Completed") {
+        qc.invalidateQueries({ queryKey: ["workspace-images"] })
+        showSuccessToast(`Image "${b.image_name}" built successfully`)
+      }
+      if (prev && prev !== b.status && b.status === "Failed") {
+        showErrorToast(`Build "${b.image_name}" failed`)
+      }
+    }
+    prevBuildsRef.current = currentMap
+  }
+
+  const activeBuilds = (builds as any[] | undefined)?.filter(
+    (b: any) => b.status === "Running" || b.status === "Pending",
+  )
+  const recentBuilds = (builds as any[] | undefined)?.filter(
+    (b: any) => b.status === "Completed" || b.status === "Failed",
+  )
 
   const buildMutation = useMutation({
     mutationFn: async () => {
@@ -94,17 +140,8 @@ function ImageSection() {
       showSuccessToast(`Build started: ${data.job || data.image_name}`)
       setImageName("")
       if (fileRef.current) fileRef.current.value = ""
-      qc.invalidateQueries({ queryKey: ["workspace-images"] })
-    },
-    onError: (e: Error) => showErrorToast(e.message),
-  })
-
-  const deleteMutation = useMutation({
-    mutationFn: (name: string) =>
-      api(`/api/v1/workspaces/images/${name}`, { method: "DELETE" }),
-    onSuccess: () => {
-      showSuccessToast("Image deleted")
-      qc.invalidateQueries({ queryKey: ["workspace-images"] })
+      // Start polling builds immediately
+      qc.invalidateQueries({ queryKey: ["workspace-builds"] })
     },
     onError: (e: Error) => showErrorToast(e.message),
   })
@@ -113,7 +150,7 @@ function ImageSection() {
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-lg">
-          <FileCode className="h-5 w-5" /> Devcontainer Images
+          <Hammer className="h-5 w-5" /> Build Image
         </CardTitle>
         <CardDescription>
           Build workspace images from .devcontainer projects. Students launch
@@ -137,7 +174,13 @@ function ImageSection() {
             <Input
               placeholder="e.g. c-basics"
               value={imageName}
-              onChange={(e) => setImageName(e.target.value)}
+              onChange={(e) => {
+                const cleaned = e.target.value
+                  .toLowerCase()
+                  .replace(/[^a-z0-9-]/g, "-")
+                  .replace(/^-+/, "")
+                setImageName(cleaned)
+              }}
               className="w-48"
             />
           </div>
@@ -149,32 +192,199 @@ function ImageSection() {
           </LoadingButton>
         </div>
 
-        {/* Image list */}
+        {/* Active builds */}
+        {activeBuilds && activeBuilds.length > 0 && (
+          <div className="flex flex-col gap-3">
+            <h3 className="text-sm font-medium text-muted-foreground">
+              Active Builds
+            </h3>
+            {activeBuilds.map((build: any) => (
+              <BuildJobCard key={build.job_name} build={build} />
+            ))}
+          </div>
+        )}
+
+        {/* Recent builds (last 5) */}
+        {recentBuilds && recentBuilds.length > 0 && (
+          <div className="flex flex-col gap-3">
+            <h3 className="text-sm font-medium text-muted-foreground">
+              Recent Builds
+            </h3>
+            {recentBuilds.slice(0, 5).map((build: any) => (
+              <BuildJobCard key={build.job_name} build={build} />
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+// ── Build Job Card ─────────────────────────────────────────────
+
+function BuildJobCard({ build }: { build: any }) {
+  const [showLogs, setShowLogs] = useState(false)
+
+  const { data: logsData, isLoading: logsLoading } = useQuery({
+    queryKey: ["build-logs", build.job_name],
+    queryFn: () =>
+      api(`/api/v1/workspaces/builds/${build.job_name}/logs?lines=80`),
+    enabled: showLogs,
+    refetchInterval: build.status === "Running" ? 5000 : false,
+  })
+
+  const statusConfig: Record<
+    string,
+    {
+      icon: React.ReactNode
+      badge: "default" | "secondary" | "destructive" | "outline"
+      label: string
+    }
+  > = {
+    Pending: {
+      icon: <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />,
+      badge: "outline",
+      label: "Pending",
+    },
+    Running: {
+      icon: <Loader2 className="h-4 w-4 animate-spin text-blue-500" />,
+      badge: "default",
+      label: "Building",
+    },
+    Completed: {
+      icon: <CheckCircle className="h-4 w-4 text-green-500" />,
+      badge: "secondary",
+      label: "Completed",
+    },
+    Failed: {
+      icon: <XCircle className="h-4 w-4 text-destructive" />,
+      badge: "destructive",
+      label: "Failed",
+    },
+  }
+
+  const config = statusConfig[build.status] || statusConfig.Pending
+
+  return (
+    <div className="rounded-lg border p-3">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          {config.icon}
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-medium">{build.image_name}</span>
+              <Badge variant={config.badge} className="text-xs">
+                {config.label}
+              </Badge>
+            </div>
+            <div className="flex items-center gap-2 mt-0.5">
+              <span className="text-xs text-muted-foreground font-mono">
+                {build.job_name}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {build.created_at}
+              </span>
+            </div>
+          </div>
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setShowLogs(!showLogs)}
+          className="text-xs"
+        >
+          {showLogs ? (
+            <>
+              <ChevronUp className="mr-1 h-3 w-3" /> Hide Logs
+            </>
+          ) : (
+            <>
+              <ChevronDown className="mr-1 h-3 w-3" /> View Logs
+            </>
+          )}
+        </Button>
+      </div>
+
+      {/* Build progress bar for running builds */}
+      {build.status === "Running" && (
+        <div className="mt-3 h-1.5 w-full rounded-full bg-muted overflow-hidden">
+          <div className="h-full bg-primary rounded-full animate-pulse w-2/3 transition-all duration-1000" />
+        </div>
+      )}
+
+      {/* Logs panel */}
+      {showLogs && (
+        <div className="mt-3 rounded-md bg-muted/50 border">
+          {logsLoading ? (
+            <div className="flex items-center justify-center py-6 text-sm text-muted-foreground">
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              Loading logs...
+            </div>
+          ) : logsData?.logs ? (
+            <pre className="p-3 text-xs font-mono overflow-x-auto max-h-64 overflow-y-auto whitespace-pre-wrap break-all leading-relaxed">
+              {logsData.logs}
+            </pre>
+          ) : (
+            <div className="py-6 text-center text-sm text-muted-foreground">
+              No logs available yet. The build container may still be starting.
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── Image Management ──────────────────────────────────────────
+
+function ImageSection() {
+  const qc = useQueryClient()
+  const { showSuccessToast, showErrorToast } = useCustomToast()
+
+  const { data: images, isLoading } = useQuery({
+    queryKey: ["workspace-images"],
+    queryFn: () => api("/api/v1/workspaces/images"),
+  })
+
+  const deleteMutation = useMutation({
+    mutationFn: (name: string) =>
+      api(`/api/v1/workspaces/images/${name}`, { method: "DELETE" }),
+    onSuccess: () => {
+      showSuccessToast("Image deleted")
+      qc.invalidateQueries({ queryKey: ["workspace-images"] })
+    },
+    onError: (e: Error) => showErrorToast(e.message),
+  })
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-lg">
+          <FileCode className="h-5 w-5" /> Registry Images
+        </CardTitle>
+        <CardDescription>
+          Images available in the registry. Students launch instances from
+          these.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
         {isLoading ? (
           <div className="flex items-center gap-2 text-muted-foreground py-4">
             <Loader2 className="h-4 w-4 animate-spin" /> Loading images...
           </div>
-        ) : images && images.length > 0 ? (
+        ) : images && (images as any[]).length > 0 ? (
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Image Name</TableHead>
-                <TableHead>Tags</TableHead>
                 <TableHead />
               </TableRow>
             </TableHeader>
             <TableBody>
-              {images.map((img: any) => (
+              {(images as any[]).map((img: any) => (
                 <TableRow key={img.image_name}>
                   <TableCell className="font-medium">
                     {img.image_name}
-                  </TableCell>
-                  <TableCell>
-                    {(img.tags || []).map((t: string) => (
-                      <Badge key={t} variant="outline" className="mr-1">
-                        {t}
-                      </Badge>
-                    ))}
                   </TableCell>
                   <TableCell className="text-right">
                     <Button
@@ -193,7 +403,7 @@ function ImageSection() {
           </Table>
         ) : (
           <p className="text-sm text-muted-foreground py-2">
-            No images in registry. Build one from a workspace directory.
+            No images in registry. Build one from a workspace archive above.
           </p>
         )}
       </CardContent>
@@ -238,7 +448,7 @@ function InstanceSection() {
           <div className="flex items-center gap-2 text-muted-foreground py-4">
             <Loader2 className="h-4 w-4 animate-spin" /> Loading instances...
           </div>
-        ) : instances && instances.length > 0 ? (
+        ) : instances && (instances as any[]).length > 0 ? (
           <Table>
             <TableHeader>
               <TableRow>
@@ -250,7 +460,7 @@ function InstanceSection() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {instances.map((inst: any) => (
+              {(instances as any[]).map((inst: any) => (
                 <TableRow key={inst.instance_id}>
                   <TableCell className="font-mono text-xs">
                     {inst.instance_id}

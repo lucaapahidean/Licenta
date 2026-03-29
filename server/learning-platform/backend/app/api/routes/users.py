@@ -8,6 +8,7 @@ from app import crud
 from app.api.deps import (
     AdminUser,
     CurrentUser,
+    ProfessorUser,
     SessionDep,
     get_current_active_superuser,
 )
@@ -21,6 +22,7 @@ from app.models import (
     UserCreate,
     UserPublic,
     UserRegister,
+    UserRole,
     UsersPublic,
     UserUpdate,
     UserUpdateMe,
@@ -40,6 +42,30 @@ def read_users(session: SessionDep, skip: int = 0, limit: int = 100) -> Any:
     count = session.exec(count_statement).one()
     statement = (
         select(User).order_by(col(User.created_at).desc()).offset(skip).limit(limit)
+    )
+    users = session.exec(statement).all()
+    return UsersPublic(data=users, count=count)
+
+
+@router.get("/students", response_model=UsersPublic)
+def list_students(
+    session: SessionDep, current_user: ProfessorUser,
+    skip: int = 0, limit: int = 100,
+) -> Any:
+    """
+    List all student accounts. Accessible by professors and admins.
+    Used by the enrollment dialog to find students to enroll.
+    """
+    count_statement = (
+        select(func.count()).select_from(User).where(User.role == UserRole.STUDENT)
+    )
+    count = session.exec(count_statement).one()
+    statement = (
+        select(User)
+        .where(User.role == UserRole.STUDENT)
+        .order_by(col(User.full_name).asc(), col(User.email).asc())
+        .offset(skip)
+        .limit(limit)
     )
     users = session.exec(statement).all()
     return UsersPublic(data=users, count=count)

@@ -24,9 +24,6 @@ def init_client() -> httpx.AsyncClient:
     """Create the shared httpx client. Called once at startup."""
     global _client
     base = settings.VSCODE_MANAGER_URL.rstrip("/")
-    # Ensure /api suffix — the vscode-manager routes are under /api/*
-    # if not base.endswith("/api"):
-    #     base += "/api"
     _client = httpx.AsyncClient(
         base_url=base,
         timeout=httpx.Timeout(connect=10.0, read=120.0, write=60.0, pool=10.0),
@@ -103,6 +100,24 @@ async def delete_image(image_name: str) -> dict:
     """DELETE /images/{name} — Delete a workspace image."""
     client = get_client()
     resp = await client.delete(f"/images/{image_name}")
+    return _check_response(resp)
+
+
+# ═══════════════════════════════════════════════════════════════
+#  Build Jobs  (build tracking)
+# ═══════════════════════════════════════════════════════════════
+
+async def list_builds() -> list[dict]:
+    """GET /builds — List all devcontainer build jobs with status."""
+    client = get_client()
+    resp = await client.get("/builds")
+    return _check_response(resp)
+
+
+async def get_build_logs(job_name: str, lines: int = 100) -> dict:
+    """GET /builds/{job_name}/logs — Get build job logs."""
+    client = get_client()
+    resp = await client.get(f"/builds/{job_name}/logs", params={"lines": lines})
     return _check_response(resp)
 
 

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, Link } from "@tanstack/react-router"
 import { Plus, Trash2, UserPlus } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { OpenAPI } from "@/client"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -72,8 +72,32 @@ function CourseDetail() {
   const [newTitle, setNewTitle] = useState("")
   const [newDesc, setNewDesc] = useState("")
   const [newImage, setNewImage] = useState("")
-  const [newPoints, setNewPoints] = useState("100")
+  const [imageSearch, setImageSearch] = useState("")
+  const [imageDropdownOpen, setImageDropdownOpen] = useState(false)
+  const comboboxRef = useRef<HTMLDivElement>(null)
   const [newDeadline, setNewDeadline] = useState("")
+
+  const { data: availableImages } = useQuery({
+    queryKey: ["workspace-images"],
+    queryFn: () => apiFetch("/api/v1/workspaces/images"),
+    enabled: createOpen && isProfOrAdmin,
+  })
+
+  // Close the image combobox dropdown on outside click
+  useEffect(() => {
+    const handleClick = (e: MouseEvent) => {
+      if (comboboxRef.current && !comboboxRef.current.contains(e.target as Node)) {
+        setImageDropdownOpen(false)
+      }
+    }
+    document.addEventListener("mousedown", handleClick)
+    return () => document.removeEventListener("mousedown", handleClick)
+  }, [])
+
+  const filteredImages = (availableImages as any[] | undefined)?.filter(
+    (img: any) =>
+      img.image_name.toLowerCase().includes(imageSearch.toLowerCase()),
+  ) ?? []
 
   const createAssignment = useMutation({
     mutationFn: () =>
@@ -84,8 +108,7 @@ function CourseDetail() {
           description: newDesc || undefined,
           course_id: courseId,
           image_name: newImage || undefined,
-          max_points: parseInt(newPoints, 10),
-          deadline: newDeadline || undefined,
+          deadline: newDeadline ? new Date(newDeadline).toISOString() : undefined,
         }),
       }),
     onSuccess: () => {
@@ -94,7 +117,8 @@ function CourseDetail() {
       setNewTitle("")
       setNewDesc("")
       setNewImage("")
-      setNewPoints("100")
+      setImageSearch("")
+      setImageDropdownOpen(false)
       setNewDeadline("")
       queryClient.invalidateQueries({
         queryKey: ["assignments", "course", courseId],
@@ -180,22 +204,60 @@ function CourseDetail() {
                       placeholder="Read N integers..."
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="grid gap-2">
-                      <Label>Workspace Image</Label>
+                  <div className="grid gap-2">
+                    <Label>Workspace Image</Label>
+                    <div className="relative" ref={comboboxRef}>
                       <Input
-                        value={newImage}
-                        onChange={(e) => setNewImage(e.target.value)}
-                        placeholder="c-basics"
+                        placeholder="Search images..."
+                        value={newImage ? newImage : imageSearch}
+                        onChange={(e) => {
+                          setImageSearch(e.target.value)
+                          setNewImage("")
+                          setImageDropdownOpen(true)
+                        }}
+                        onFocus={() => setImageDropdownOpen(true)}
+                        className={newImage ? "pr-8" : ""}
                       />
-                    </div>
-                    <div className="grid gap-2">
-                      <Label>Max Points</Label>
-                      <Input
-                        type="number"
-                        value={newPoints}
-                        onChange={(e) => setNewPoints(e.target.value)}
-                      />
+                      {newImage && (
+                        <button
+                          type="button"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground text-sm"
+                          onClick={() => {
+                            setNewImage("")
+                            setImageSearch("")
+                          }}
+                        >
+                          ✕
+                        </button>
+                      )}
+                      {imageDropdownOpen && !newImage && (
+                        <div className="absolute z-50 mt-1 w-full rounded-md border bg-popover shadow-md">
+                          <div className="max-h-48 overflow-y-auto p-1">
+                            {filteredImages.length > 0 ? (
+                              filteredImages.map((img: any) => (
+                                <button
+                                  key={img.image_name}
+                                  type="button"
+                                  className="flex w-full items-center rounded-sm px-2 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground cursor-default"
+                                  onClick={() => {
+                                    setNewImage(img.image_name)
+                                    setImageSearch("")
+                                    setImageDropdownOpen(false)
+                                  }}
+                                >
+                                  {img.image_name}
+                                </button>
+                              ))
+                            ) : (
+                              <p className="px-2 py-3 text-center text-sm text-muted-foreground">
+                                {(availableImages as any[] | undefined)?.length
+                                  ? "No matching images"
+                                  : "No images available — build one first"}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                   <div className="grid gap-2">
@@ -250,9 +312,11 @@ function CourseDetail() {
                         >
                           {a.status}
                         </Badge>
-                        <span className="text-sm text-muted-foreground">
-                          {a.max_points} pts
-                        </span>
+                        {a.evaluation_uploaded && (
+                          <span className="text-sm text-muted-foreground">
+                            {a.max_points} pts
+                          </span>
+                        )}
                       </div>
                     </div>
                   </CardHeader>
@@ -289,11 +353,16 @@ function CourseDetail() {
                   key={e.id}
                   className="flex items-center justify-between p-3 rounded-lg border"
                 >
-                  <div>
+                  <div className="flex flex-col">
                     <span className="text-sm font-medium">
-                      {e.student_email || e.student_name || e.student_id}
+                      {e.student_name || e.student_email || e.student_id}
                     </span>
-                    <span className="text-xs text-muted-foreground ml-3">
+                    {e.student_name && e.student_email && (
+                      <span className="text-xs text-muted-foreground">
+                        {e.student_email}
+                      </span>
+                    )}
+                    <span className="text-xs text-muted-foreground">
                       Enrolled {new Date(e.enrolled_at).toLocaleDateString()}
                     </span>
                   </div>
@@ -330,15 +399,15 @@ function EnrollStudentsDialog({
   const queryClient = useQueryClient()
   const { showSuccessToast, showErrorToast } = useCustomToast()
 
-  // Fetch all users — filter to students client-side
+  // Fetch student accounts (professors can access this endpoint)
   const { data: usersData, isLoading } = useQuery({
-    queryKey: ["all-users"],
-    queryFn: () => apiFetch("/api/v1/users/?limit=500"),
+    queryKey: ["students"],
+    queryFn: () => apiFetch("/api/v1/users/students?limit=500"),
     enabled: open,
   })
 
   const students = (usersData?.data || []).filter(
-    (u: any) => u.role === "student" && !enrolledIds.includes(u.id),
+    (u: any) => !enrolledIds.includes(u.id),
   )
 
   const enrollMutation = useMutation({

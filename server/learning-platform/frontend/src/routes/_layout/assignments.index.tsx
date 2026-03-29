@@ -114,10 +114,16 @@ function Assignments() {
                   </div>
                   <CardTitle className="text-lg mt-2">{a.title}</CardTitle>
                   <CardDescription>
-                    {a.max_points} points
-                    {a.evaluation_uploaded && (
-                      <span className="ml-2 inline-flex items-center gap-1 text-green-600">
-                        <CheckCircle className="h-3 w-3" /> Auto-graded
+                    {a.evaluation_uploaded ? (
+                      <>
+                        {a.max_points} points
+                        <span className="ml-2 inline-flex items-center gap-1 text-green-600">
+                          <CheckCircle className="h-3 w-3" /> Auto-graded
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-muted-foreground">
+                        No evaluation uploaded
                       </span>
                     )}
                   </CardDescription>

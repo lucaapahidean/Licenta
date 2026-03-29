@@ -651,6 +651,88 @@ def get_instance_logs(instance_id: str, lines: int = 100):
     except client.exceptions.ApiException as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+# --- Build Job Tracking ---
+@app.get("/builds")
+def list_builds():
+    """List all devcontainer build jobs with their current status."""
+    try:
+        jobs = batch_v1_api.list_namespaced_job(
+            NAMESPACE, label_selector="app=devcontainer-builder"
+        )
+    except client.exceptions.ApiException as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    results = []
+    for job in sorted(jobs.items, key=lambda j: j.metadata.creation_timestamp or datetime.min.replace(tzinfo=timezone.utc), reverse=True):
+        succeeded = job.status.succeeded or 0
+        failed = job.status.failed or 0
+        active = job.status.active or 0
+
+        if succeeded > 0:
+            status = "Completed"
+        elif failed > 0:
+            status = "Failed"
+        elif active > 0:
+            status = "Running"
+        else:
+            status = "Pending"
+
+        job_name = job.metadata.name
+        parts = job_name.split("-")
+        if len(parts) > 3:
+            image_name = "-".join(parts[2:-1])
+        else:
+            image_name = "unknown"
+
+        result = {
+            "job_name": job_name,
+            "image_name": image_name,
+            "status": status,
+            "created_at": get_time_ago(job.metadata.creation_timestamp),
+            "started_at": job.metadata.creation_timestamp.isoformat() if job.metadata.creation_timestamp else None,
+        }
+
+        if status == "Failed":
+            try:
+                pods = core_v1_api.list_namespaced_pod(
+                    NAMESPACE, label_selector=f"job-name={job_name}"
+                )
+                if pods.items:
+                    pod = pods.items[0]
+                    if pod.status.container_statuses:
+                        cs = pod.status.container_statuses[0]
+                        if cs.state.terminated:
+                            result["exit_code"] = cs.state.terminated.exit_code
+                            result["reason"] = cs.state.terminated.reason or "Error"
+            except Exception:
+                pass
+
+        results.append(result)
+
+    return results
+
+@app.get("/builds/{job_name}/logs")
+def get_build_logs(job_name: str, lines: int = 100):
+    """Get logs from a build job's pod."""
+    try:
+        pods = core_v1_api.list_namespaced_pod(
+            NAMESPACE, label_selector=f"job-name={job_name}"
+        )
+    except client.exceptions.ApiException as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    if not pods.items:
+        raise HTTPException(status_code=404, detail="No pod found for this build job")
+
+    pod_name = pods.items[0].metadata.name
+    try:
+        logs = core_v1_api.read_namespaced_pod_log(
+            pod_name, NAMESPACE, tail_lines=lines
+        )
+        return {"job_name": job_name, "pod": pod_name, "logs": logs}
+    except client.exceptions.ApiException as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.get("/health")
 def health():
     return {"status": "ok"}

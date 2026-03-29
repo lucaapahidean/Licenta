@@ -177,6 +177,12 @@ class EnrollmentPublic(SQLModel):
     enrolled_at: datetime
 
 
+class EnrollmentWithStudent(EnrollmentPublic):
+    """Enriched enrollment response that includes student name and email."""
+    student_email: str
+    student_name: str | None = None
+
+
 class EnrollStudents(SQLModel):
     student_ids: list[uuid.UUID]
 

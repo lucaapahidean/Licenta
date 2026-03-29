@@ -61,6 +61,28 @@ async def delete_image(current_user: ProfessorUser, image_name: str) -> Any:
         raise HTTPException(status_code=e.status_code, detail=e.detail)
 
 
+# ── Build Jobs ─────────────────────────────────────────────────
+
+@router.get("/builds")
+async def list_builds(current_user: ProfessorUser) -> Any:
+    """List all devcontainer build jobs with their current status."""
+    try:
+        return await vscode_manager.list_builds()
+    except VSCodeManagerError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+
+
+@router.get("/builds/{job_name}/logs")
+async def get_build_logs(
+    current_user: ProfessorUser, job_name: str, lines: int = 100
+) -> Any:
+    """Get logs from a build job's pod."""
+    try:
+        return await vscode_manager.get_build_logs(job_name, lines)
+    except VSCodeManagerError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+
+
 # ── Instances (inst-*) ─────────────────────────────────────────
 
 @router.post("/instances")
@@ -109,10 +131,15 @@ async def get_instance_status(current_user: CurrentUser, instance_id: str) -> An
 
 @router.get("/instances/{instance_id}/logs")
 async def get_instance_logs(
-    current_user: ProfessorUser, instance_id: str, lines: int = 50
+    current_user: CurrentUser, instance_id: str, lines: int = 50
 ) -> Any:
-    """inst-logs: Get instance pod logs (professors/admins only)."""
+    """inst-logs: Get instance pod logs."""
     try:
+        if current_user.role == UserRole.STUDENT:
+            status = await vscode_manager.get_instance_status(instance_id)
+            user_slug = current_user.email.split("@")[0].lower().replace(".", "-")
+            if not status.get("user_id", "").startswith(user_slug):
+                raise HTTPException(status_code=403, detail="Not your instance")
         return await vscode_manager.get_instance_logs(instance_id, lines)
     except VSCodeManagerError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)

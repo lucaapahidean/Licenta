@@ -31,6 +31,9 @@ async def upload_evaluation(
 
     The bundle must contain pipeline.json and optionally tests/ and scripts/.
     It is forwarded to vscode-manager which stores it on its evaluations PVC.
+
+    The assignment's max_points is automatically updated to match the
+    pipeline's total_points, keeping a single source of truth.
     """
     assignment = session.get(Assignment, assignment_id)
     if not assignment:
@@ -64,6 +67,12 @@ async def upload_evaluation(
         "stages": result.get("stages"),
         "total_points": result.get("total_points"),
     }
+
+    # Sync max_points from the pipeline so there's a single source of truth
+    pipeline_total = result.get("total_points")
+    if pipeline_total is not None:
+        assignment.max_points = pipeline_total
+
     session.add(assignment)
     session.commit()
     session.refresh(assignment)

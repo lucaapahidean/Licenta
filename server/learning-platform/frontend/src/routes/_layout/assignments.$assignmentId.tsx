@@ -4,13 +4,14 @@ import {
   CheckCircle,
   ExternalLink,
   Loader2,
+  Pencil,
   Play,
   Send,
   Square,
   Upload,
   XCircle,
 } from "lucide-react"
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { OpenAPI } from "@/client"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -21,7 +22,17 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { LoadingButton } from "@/components/ui/loading-button"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
@@ -84,7 +95,7 @@ function AssignmentDetail() {
     queryKey: ["submissions", assignmentId],
     queryFn: () =>
       apiJson(`/api/v1/submissions/?assignment_id=${assignmentId}`),
-    refetchInterval: 10000, // poll every 10s to catch evaluation completions
+    refetchInterval: 10000,
   })
 
   const { data: instances } = useQuery({
@@ -95,30 +106,67 @@ function AssignmentDetail() {
 
   // ── Instance state ────────────────────────────────────────
 
-  const [activeInstance, setActiveInstance] = useState<{
-    id: string
-    url: string
-  } | null>(null)
+  const [launchedInstanceId, setLaunchedInstanceId] = useState<string | null>(
+    null,
+  )
 
-  // Check if student already has a running instance
-  const existingInstance = instances?.find?.((i: any) => i.status === "Running")
+  const existingInstance = instances?.find?.((i: any) => i.status === "Running" || i.status === "Unhealthy/Starting")
 
-  // Fetch full instance details (including URL) when a running instance exists
+  const trackingInstanceId = launchedInstanceId || existingInstance?.instance_id || null
+
   const { data: instanceDetail } = useQuery({
-    queryKey: ["instance-detail", existingInstance?.instance_id],
+    queryKey: ["instance-detail", trackingInstanceId],
     queryFn: () =>
-      api(`/api/v1/workspaces/instances/${existingInstance!.instance_id}`),
-    enabled: !!existingInstance && !activeInstance,
+      api(`/api/v1/workspaces/instances/${trackingInstanceId}`),
+    enabled: !!trackingInstanceId,
+    refetchInterval: (query) => {
+      const detail = query.state.data as any
+      if (!detail) return 3000
+      if (detail.pod_status === "Running") return false
+      return 3000
+    },
   })
 
-  const effectiveInstance =
-    activeInstance ||
-    (existingInstance
-      ? {
-          id: existingInstance.instance_id,
-          url: instanceDetail?.url || "",
-        }
-      : null)
+  const isPodRunning = instanceDetail?.pod_status === "Running"
+
+  const isOlder =
+    instanceDetail?.created_at &&
+    !instanceDetail.created_at.startsWith("0m") &&
+    instanceDetail.created_at !== "Unknown"
+
+  const { data: instanceLogs } = useQuery({
+    queryKey: ["instance-logs", trackingInstanceId],
+    queryFn: () => api(`/api/v1/workspaces/instances/${trackingInstanceId}/logs?lines=50`),
+    enabled: !!trackingInstanceId && isPodRunning && !isOlder,
+    refetchInterval: (query) => {
+      const data = query.state.data as any
+      const text = typeof data === "string" ? data : JSON.stringify(data || {})
+      return text.includes("Web UI available at") ? false : 2000
+    },
+  })
+
+  const logsText = typeof instanceLogs === "string" ? instanceLogs : JSON.stringify(instanceLogs || {})
+  
+  // ── Delay Logic for Nginx Ingress ─────────────────────────
+  const logsIndicateReady = isPodRunning && (isOlder || logsText.includes("Web UI available at"))
+  const [instanceReady, setInstanceReady] = useState(false)
+
+  useEffect(() => {
+    if (logsIndicateReady && !instanceReady) {
+      // If it's an older instance, we don't need a delay. If it's fresh, wait 3 seconds for K8s Ingress.
+      const delay = isOlder ? 0 : 3000;
+      const timer = setTimeout(() => {
+        setInstanceReady(true)
+      }, delay)
+      return () => clearTimeout(timer)
+    } else if (!logsIndicateReady && instanceReady) {
+      setInstanceReady(false)
+    }
+  }, [logsIndicateReady, instanceReady, isOlder])
+
+  const instanceUrl = instanceDetail?.url || ""
+  const hasInstance = !!trackingInstanceId
+  const instanceWaiting = hasInstance && !instanceReady
 
   // ── Mutations ─────────────────────────────────────────────
 
@@ -131,8 +179,7 @@ function AssignmentDetail() {
       return api("/api/v1/workspaces/instances", { method: "POST", body: fd })
     },
     onSuccess: (data) => {
-      setActiveInstance({ id: data.instance_id, url: data.url })
-      showSuccessToast("Workspace launched — it may take a minute to start")
+      setLaunchedInstanceId(data.instance_id)
       qc.invalidateQueries({ queryKey: ["my-instances"] })
     },
     onError: (e: Error) => showErrorToast(e.message),
@@ -140,10 +187,10 @@ function AssignmentDetail() {
 
   const submitMutation = useMutation({
     mutationFn: async () => {
-      if (!effectiveInstance) throw new Error("No active workspace instance")
+      if (!trackingInstanceId) throw new Error("No active workspace instance")
       const fd = new FormData()
       fd.append("assignment_id", assignmentId)
-      fd.append("instance_id", effectiveInstance.id)
+      fd.append("instance_id", trackingInstanceId)
       return api("/api/v1/submissions/", { method: "POST", body: fd })
     },
     onSuccess: () => {
@@ -155,15 +202,17 @@ function AssignmentDetail() {
 
   const stopMutation = useMutation({
     mutationFn: async () => {
-      if (!effectiveInstance) return
-      return api(`/api/v1/workspaces/instances/${effectiveInstance.id}`, {
+      if (!trackingInstanceId) return
+      return api(`/api/v1/workspaces/instances/${trackingInstanceId}`, {
         method: "DELETE",
       })
     },
     onSuccess: () => {
-      setActiveInstance(null)
+      setLaunchedInstanceId(null)
+      setInstanceReady(false)
       showSuccessToast("Workspace stopped")
       qc.invalidateQueries({ queryKey: ["my-instances"] })
+      qc.invalidateQueries({ queryKey: ["instance-detail"] })
     },
     onError: (e: Error) => showErrorToast(e.message),
   })
@@ -216,6 +265,12 @@ function AssignmentDetail() {
     )
   }
 
+  // ── Points display helper ─────────────────────────────────
+
+  const pointsText = assignment.evaluation_uploaded
+    ? `${assignment.max_points} points`
+    : null
+
   // ── Render ────────────────────────────────────────────────
 
   return (
@@ -227,9 +282,9 @@ function AssignmentDetail() {
             {assignment.title}
           </h1>
           <p className="text-muted-foreground mt-1">
-            {assignment.max_points} points
+            {pointsText && <span>{pointsText}</span>}
             {assignment.deadline && (
-              <span className="ml-3">
+              <span className={pointsText ? "ml-3" : ""}>
                 Due:{" "}
                 {new Date(assignment.deadline).toLocaleDateString("en-US", {
                   year: "numeric",
@@ -239,6 +294,9 @@ function AssignmentDetail() {
                   minute: "2-digit",
                 })}
               </span>
+            )}
+            {!pointsText && !assignment.deadline && (
+              <span>No evaluation uploaded yet</span>
             )}
           </p>
         </div>
@@ -281,29 +339,20 @@ function AssignmentDetail() {
         </Card>
       )}
 
-      {/* Professor: Evaluation Bundle Upload */}
-      {isProfessor && <EvalUploadCard assignment={assignment} />}
+      {/* Professor: Assignment Settings (image + deadline) */}
+      {isProfessor && (
+        <AssignmentSettingsCard
+          assignment={assignment}
+          assignmentId={assignmentId}
+        />
+      )}
 
-      {/* Professor: Image info */}
-      {isProfessor && assignment.image_name && (
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base">Workspace Image</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Badge variant="outline">{assignment.image_name}</Badge>
-            {assignment.evaluation_uploaded && (
-              <Badge variant="default" className="ml-2">
-                Evaluation ready
-              </Badge>
-            )}
-            {!assignment.evaluation_uploaded && (
-              <Badge variant="destructive" className="ml-2">
-                No evaluation
-              </Badge>
-            )}
-          </CardContent>
-        </Card>
+      {/* Professor: Evaluation Bundle Upload */}
+      {isProfessor && (
+        <EvalUploadCard
+          assignment={assignment}
+          assignmentId={assignmentId}
+        />
       )}
 
       {/* Student: Workspace Area */}
@@ -314,23 +363,54 @@ function AssignmentDetail() {
             <CardHeader>
               <CardTitle className="text-lg">Workspace</CardTitle>
               <CardDescription>
-                {effectiveInstance
+                {instanceReady
                   ? "Your development environment is running."
-                  : "Launch the development environment to work on this assignment."}
+                  : instanceWaiting
+                    ? "Your workspace is starting up..."
+                    : "Launch the development environment to work on this assignment."}
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
-              <div className="flex items-center gap-3 flex-wrap">
-                {!effectiveInstance ? (
+              {/* Waiting state */}
+              {instanceWaiting && (
+                <div className="flex flex-col items-center justify-center gap-4 py-12 rounded-lg border border-dashed">
+                  <Loader2 className="h-8 w-8 animate-spin text-primary" />
+                  <div className="text-center">
+                    <p className="text-sm font-medium">
+                      Setting up your workspace
+                    </p>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      This usually takes 30–60 seconds. The editor will appear
+                      automatically when ready.
+                    </p>
+                  </div>
                   <LoadingButton
-                    onClick={() => launchMutation.mutate()}
-                    loading={launchMutation.isPending}
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => stopMutation.mutate()}
+                    loading={stopMutation.isPending}
                   >
-                    <Play className="mr-2 h-4 w-4" />
-                    Launch Workspace
+                    <Square className="mr-2 h-3 w-3" />
+                    Cancel
                   </LoadingButton>
-                ) : (
-                  <>
+                </div>
+              )}
+
+              {/* Not launched yet */}
+              {!hasInstance && (
+                <LoadingButton
+                  onClick={() => launchMutation.mutate()}
+                  loading={launchMutation.isPending}
+                >
+                  <Play className="mr-2 h-4 w-4" />
+                  Launch Workspace
+                </LoadingButton>
+              )}
+
+              {/* Ready — show controls and iframe */}
+              {instanceReady && (
+                <>
+                  <div className="flex items-center gap-3 flex-wrap">
                     {assignment.evaluation_uploaded && (
                       <LoadingButton
                         onClick={() => submitMutation.mutate()}
@@ -342,9 +422,7 @@ function AssignmentDetail() {
                     )}
                     <Button
                       variant="outline"
-                      onClick={() =>
-                        window.open(effectiveInstance.url, "_blank")
-                      }
+                      onClick={() => window.open(instanceUrl, "_blank")}
                     >
                       <ExternalLink className="mr-2 h-4 w-4" />
                       Open in New Tab
@@ -358,20 +436,20 @@ function AssignmentDetail() {
                       <Square className="mr-2 h-3 w-3" />
                       Stop
                     </LoadingButton>
-                  </>
-                )}
-              </div>
+                  </div>
 
-              {effectiveInstance?.url && (
-                <div className="rounded-lg border overflow-hidden">
-                  <iframe
-                    src={effectiveInstance.url}
-                    className="w-full border-0"
-                    style={{ height: "70vh" }}
-                    allow="clipboard-read; clipboard-write"
-                    title="VS Code Workspace"
-                  />
-                </div>
+                  {instanceUrl && (
+                    <div className="rounded-lg border overflow-hidden">
+                      <iframe
+                        src={instanceUrl}
+                        className="w-full border-0"
+                        style={{ height: "70vh" }}
+                        allow="clipboard-read; clipboard-write"
+                        title="VS Code Workspace"
+                      />
+                    </div>
+                  )}
+                </>
               )}
             </CardContent>
           </Card>
@@ -485,10 +563,292 @@ function StatusBadge({ status }: { status: string }) {
   }
 }
 
-function EvalUploadCard({ assignment }: { assignment: any }) {
+// ── Assignment Settings Card ──────────────────────────────────
+
+function toLocalDatetimeString(isoString: string): string {
+  const d = new Date(isoString)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, "0")
+  const day = String(d.getDate()).padStart(2, "0")
+  const h = String(d.getHours()).padStart(2, "0")
+  const min = String(d.getMinutes()).padStart(2, "0")
+  return `${y}-${m}-${day}T${h}:${min}`
+}
+
+function AssignmentSettingsCard({
+  assignment,
+  assignmentId,
+}: {
+  assignment: any
+  assignmentId: string
+}) {
+  const qc = useQueryClient()
+  const { showSuccessToast, showErrorToast } = useCustomToast()
+
+  const [editOpen, setEditOpen] = useState(false)
+  const [editImage, setEditImage] = useState(assignment.image_name || "")
+  const [editDeadline, setEditDeadline] = useState(
+    assignment.deadline ? toLocalDatetimeString(assignment.deadline) : "",
+  )
+
+  const [imageSearch, setImageSearch] = useState("")
+  const [imageDropdownOpen, setImageDropdownOpen] = useState(false)
+  const comboboxRef = useRef<HTMLDivElement>(null)
+
+  const { data: availableImages } = useQuery({
+    queryKey: ["workspace-images"],
+    queryFn: () =>
+      fetch(`${OpenAPI.BASE}/api/v1/workspaces/images`, {
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem("access_token")}`,
+        },
+      }).then((r) => r.json()),
+    enabled: editOpen,
+  })
+
+  useEffect(() => {
+    const handleClick = (e: MouseEvent) => {
+      if (
+        comboboxRef.current &&
+        !comboboxRef.current.contains(e.target as Node)
+      ) {
+        setImageDropdownOpen(false)
+      }
+    }
+    document.addEventListener("mousedown", handleClick)
+    return () => document.removeEventListener("mousedown", handleClick)
+  }, [])
+
+  const filteredImages =
+    (availableImages as any[] | undefined)?.filter((img: any) =>
+      img.image_name.toLowerCase().includes(imageSearch.toLowerCase()),
+    ) ?? []
+
+  const updateMutation = useMutation({
+    mutationFn: () =>
+      fetch(`${OpenAPI.BASE}/api/v1/assignments/${assignmentId}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${localStorage.getItem("access_token")}`,
+        },
+        body: JSON.stringify({
+          image_name: editImage || undefined,
+          deadline: editDeadline ? new Date(editDeadline).toISOString() : null,
+        }),
+      }).then(async (r) => {
+        if (!r.ok) {
+          const b = await r.json().catch(() => ({}))
+          throw new Error(b.detail || "Update failed")
+        }
+        return r.json()
+      }),
+    onSuccess: () => {
+      showSuccessToast("Assignment updated")
+      setEditOpen(false)
+      qc.invalidateQueries({ queryKey: ["assignment", assignmentId] })
+    },
+    onError: (e: Error) => showErrorToast(e.message),
+  })
+
+  return (
+    <>
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex items-center justify-between">
+            <CardTitle className="text-base">Assignment Settings</CardTitle>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setEditImage(assignment.image_name || "")
+                setEditDeadline(
+                  assignment.deadline
+                    ? toLocalDatetimeString(assignment.deadline)
+                    : "",
+                )
+                setImageSearch("")
+                setEditOpen(true)
+              }}
+            >
+              <Pencil className="mr-2 h-3 w-3" />
+              Edit
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <span className="text-sm text-muted-foreground">
+                Workspace Image
+              </span>
+              <p className="text-sm font-medium mt-0.5">
+                {assignment.image_name ? (
+                  <Badge variant="outline">{assignment.image_name}</Badge>
+                ) : (
+                  <span className="text-muted-foreground">Not set</span>
+                )}
+              </p>
+            </div>
+            <div>
+              <span className="text-sm text-muted-foreground">Deadline</span>
+              <p className="text-sm font-medium mt-0.5">
+                {assignment.deadline
+                  ? new Date(assignment.deadline).toLocaleDateString("en-US", {
+                      year: "numeric",
+                      month: "long",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })
+                  : "No deadline"}
+              </p>
+            </div>
+            <div>
+              <span className="text-sm text-muted-foreground">
+                Evaluation Status
+              </span>
+              <p className="text-sm font-medium mt-0.5">
+                {assignment.evaluation_uploaded ? (
+                  <span className="inline-flex items-center gap-1 text-green-600">
+                    <CheckCircle className="h-3.5 w-3.5" />
+                    Uploaded
+                    {assignment.pipeline_config && (
+                      <span className="text-muted-foreground font-normal ml-1">
+                        ({assignment.pipeline_config.stages} stages,{" "}
+                        {assignment.pipeline_config.total_points} pts)
+                      </span>
+                    )}
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">Not uploaded</span>
+                )}
+              </p>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Dialog open={editOpen} onOpenChange={setEditOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit Assignment</DialogTitle>
+            <DialogDescription>
+              Update workspace image and deadline.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4 py-4">
+            <div className="grid gap-2">
+              <Label>Workspace Image</Label>
+              <div className="relative" ref={comboboxRef}>
+                <Input
+                  placeholder="Search images..."
+                  value={editImage ? editImage : imageSearch}
+                  onChange={(e) => {
+                    setImageSearch(e.target.value)
+                    setEditImage("")
+                    setImageDropdownOpen(true)
+                  }}
+                  onFocus={() => setImageDropdownOpen(true)}
+                  className={editImage ? "pr-8" : ""}
+                />
+                {editImage && (
+                  <button
+                    type="button"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground text-sm"
+                    onClick={() => {
+                      setEditImage("")
+                      setImageSearch("")
+                    }}
+                  >
+                    ✕
+                  </button>
+                )}
+                {imageDropdownOpen && !editImage && (
+                  <div className="absolute z-50 mt-1 w-full rounded-md border bg-popover shadow-md">
+                    <div className="max-h-48 overflow-y-auto p-1">
+                      {filteredImages.length > 0 ? (
+                        filteredImages.map((img: any) => (
+                          <button
+                            key={img.image_name}
+                            type="button"
+                            className="flex w-full items-center rounded-sm px-2 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground cursor-default"
+                            onClick={() => {
+                              setEditImage(img.image_name)
+                              setImageSearch("")
+                              setImageDropdownOpen(false)
+                            }}
+                          >
+                            {img.image_name}
+                          </button>
+                        ))
+                      ) : (
+                        <p className="px-2 py-3 text-center text-sm text-muted-foreground">
+                          {(availableImages as any[] | undefined)?.length
+                            ? "No matching images"
+                            : "No images available — build one first"}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="grid gap-2">
+              <Label>Deadline</Label>
+              <div className="flex items-center gap-2">
+                <Input
+                  type="datetime-local"
+                  value={editDeadline}
+                  onChange={(e) => setEditDeadline(e.target.value)}
+                  className="flex-1"
+                />
+                {editDeadline && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setEditDeadline("")}
+                    className="text-muted-foreground"
+                  >
+                    Clear
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button variant="outline">Cancel</Button>
+            </DialogClose>
+            <LoadingButton
+              onClick={() => updateMutation.mutate()}
+              loading={updateMutation.isPending}
+            >
+              Save
+            </LoadingButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}
+
+// ── Evaluation Upload Card ────────────────────────────────────
+
+function EvalUploadCard({
+  assignment,
+  assignmentId,
+}: {
+  assignment: any
+  assignmentId: string
+}) {
   const fileRef = useRef<HTMLInputElement>(null)
   const { showSuccessToast, showErrorToast } = useCustomToast()
   const qc = useQueryClient()
+  const [uploadResult, setUploadResult] = useState<{
+    type: "success" | "error"
+    message: string
+  } | null>(null)
 
   const uploadMutation = useMutation({
     mutationFn: async () => {
@@ -497,7 +857,7 @@ function EvalUploadCard({ assignment }: { assignment: any }) {
       const fd = new FormData()
       fd.append("bundle", file)
       return fetch(
-        `${OpenAPI.BASE}/api/v1/assignments/${assignment.id}/evaluation/`,
+        `${OpenAPI.BASE}/api/v1/assignments/${assignmentId}/evaluation/`,
         {
           method: "POST",
           headers: {
@@ -506,20 +866,24 @@ function EvalUploadCard({ assignment }: { assignment: any }) {
           body: fd,
         },
       ).then(async (r) => {
+        const body = await r.json().catch(() => ({}))
         if (!r.ok) {
-          const b = await r.json().catch(() => ({}))
-          throw new Error(b.detail || "Upload failed")
+          throw new Error(body.detail || "Upload failed")
         }
-        return r.json()
+        return body
       })
     },
     onSuccess: (data) => {
-      showSuccessToast(
-        `Evaluation uploaded: ${data.stages} stages, ${data.total_points} points`,
-      )
-      qc.invalidateQueries({ queryKey: ["assignment", assignment.id] })
+      const msg = `Evaluation uploaded: ${data.stages} stage(s), ${data.total_points} total points`
+      showSuccessToast(msg)
+      setUploadResult({ type: "success", message: msg })
+      if (fileRef.current) fileRef.current.value = ""
+      qc.invalidateQueries({ queryKey: ["assignment", assignmentId] })
     },
-    onError: (e: Error) => showErrorToast(e.message),
+    onError: (e: Error) => {
+      showErrorToast(e.message)
+      setUploadResult({ type: "error", message: e.message })
+    },
   })
 
   return (
@@ -527,30 +891,27 @@ function EvalUploadCard({ assignment }: { assignment: any }) {
       <CardHeader>
         <CardTitle className="text-base">Evaluation Bundle</CardTitle>
         <CardDescription>
-          Upload a .tar.gz containing pipeline.json, tests/, and scripts/. The
-          bundle will be stored in the vscode-manager.
+          Upload a .tar.gz containing pipeline.json, tests/, and scripts/.
+          Points are set automatically from the pipeline's total_points.
         </CardDescription>
       </CardHeader>
-      <CardContent>
-        {assignment.evaluation_uploaded ? (
-          <div className="flex items-center gap-3">
-            <Badge variant="default">
-              <CheckCircle className="mr-1 h-3 w-3" />
-              Uploaded
-            </Badge>
-            {assignment.pipeline_config && (
-              <span className="text-sm text-muted-foreground">
-                {assignment.pipeline_config.stages} stages,{" "}
-                {assignment.pipeline_config.total_points} points
-              </span>
-            )}
+      <CardContent className="flex flex-col gap-4">
+        {assignment.evaluation_uploaded && (
+          <div className="flex items-center gap-3 p-3 rounded-md bg-muted/50">
+            <CheckCircle className="h-4 w-4 text-green-500 shrink-0" />
+            <div className="text-sm">
+              <span className="font-medium">Evaluation active</span>
+              {assignment.pipeline_config && (
+                <span className="text-muted-foreground ml-1">
+                  — {assignment.pipeline_config.stages} stage(s),{" "}
+                  {assignment.pipeline_config.total_points} points
+                </span>
+              )}
+            </div>
           </div>
-        ) : (
-          <p className="text-sm text-muted-foreground mb-3">
-            No evaluation bundle uploaded yet.
-          </p>
         )}
-        <div className="flex items-center gap-3 mt-3">
+
+        <div className="flex items-center gap-3">
           <Input
             ref={fileRef}
             type="file"
@@ -560,7 +921,10 @@ function EvalUploadCard({ assignment }: { assignment: any }) {
           <LoadingButton
             size="sm"
             variant="outline"
-            onClick={() => uploadMutation.mutate()}
+            onClick={() => {
+              setUploadResult(null)
+              uploadMutation.mutate()
+            }}
             loading={uploadMutation.isPending}
             disabled={!assignment.image_name}
           >
@@ -568,11 +932,29 @@ function EvalUploadCard({ assignment }: { assignment: any }) {
             {assignment.evaluation_uploaded ? "Re-upload" : "Upload"}
           </LoadingButton>
         </div>
+
         {!assignment.image_name && (
-          <p className="text-xs text-destructive mt-2">
-            Set a workspace image on this assignment before uploading an
+          <p className="text-xs text-destructive">
+            Set a workspace image in Assignment Settings before uploading an
             evaluation.
           </p>
+        )}
+
+        {uploadResult && (
+          <div
+            className={`flex items-start gap-2 p-3 rounded-md text-sm ${
+              uploadResult.type === "success"
+                ? "bg-green-50 dark:bg-green-950/30 text-green-700 dark:text-green-400"
+                : "bg-destructive/10 text-destructive"
+            }`}
+          >
+            {uploadResult.type === "success" ? (
+              <CheckCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            ) : (
+              <XCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            )}
+            <span>{uploadResult.message}</span>
+          </div>
         )}
       </CardContent>
     </Card>
