@@ -187,30 +187,29 @@ RUN /root/.local/bin/code serve-web --accept-server-license-terms \\
 RUN mkdir -p /root/.vscode-server/data/Machine
 $COPY_SETTINGS
 
-# 5. Install Extensions (Manual VSIX Handling)
+# 5. Install Extensions (VSIX download with version-named directories)
 RUN mkdir -p /root/.vscode-server/extensions
 EOF
 
 # Append extension installation commands
 for ext in $EXTENSIONS; do
-    # Extract publisher and name
     PUB=$(echo "$ext" | cut -d. -f1)
     NAME=$(echo "$ext" | cut -d. -f2)
-    # Construct the Marketplace URL
     URL="https://${{PUB}}.gallery.vsassets.io/_apis/public/gallery/publisher/${{PUB}}/extension/${{NAME}}/latest/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage"
-    
+
     echo "Adding build step for extension: $ext"
-    
+
     cat <<EOF >> Dockerfile.vscode
 RUN echo "Installing $ext..." && \\
-    curl -L -f -o /tmp/ext.zip "$URL" && \\
-    mkdir -p /root/.vscode-server/extensions/$ext && \\
-    unzip -q /tmp/ext.zip -d /root/.vscode-server/extensions/$ext && \\
-    if [ -d "/root/.vscode-server/extensions/$ext/extension" ]; then \\
-        mv /root/.vscode-server/extensions/$ext/extension/* /root/.vscode-server/extensions/$ext/ && \\
-        rmdir /root/.vscode-server/extensions/$ext/extension; \\
-    fi && \\
-    rm /tmp/ext.zip
+    curl -L -f -o /tmp/ext.vsix "$URL" && \\
+    mkdir -p /tmp/ext-staging && \\
+    unzip -q /tmp/ext.vsix -d /tmp/ext-staging && \\
+    EXT_VER=\\$(jq -r '.version' /tmp/ext-staging/extension/package.json) && \\
+    EXT_DIR="/root/.vscode-server/extensions/$ext-\\$EXT_VER" && \\
+    mkdir -p "\\$EXT_DIR" && \\
+    cp -r /tmp/ext-staging/extension/* "\\$EXT_DIR/" && \\
+    rm -rf /tmp/ext.vsix /tmp/ext-staging && \\
+    echo "  Installed $ext v\\$EXT_VER"
 EOF
 done
 
@@ -389,6 +388,27 @@ if [ ! -f "$CODE_BIN" ]; then
         echo "ERROR: 'code' binary not found!"
         exit 1
     fi
+fi
+
+# 3. Generate extensions.json for pre-installed extensions
+if [ -d "/root/.vscode-server/extensions" ] && command -v python3 &> /dev/null; then
+    echo "Generating extensions.json for pre-installed extensions..."
+    python3 -c "
+import json, os, glob
+base = '/root/.vscode-server/extensions'
+entries = []
+for p in sorted(glob.glob(base + '/*/package.json')):
+    d = json.load(open(p))
+    rel = os.path.basename(os.path.dirname(p))
+    entries.append(dict(
+        identifier=dict(id=d.get('publisher','') + '.' + d.get('name','')),
+        version=d.get('version',''),
+        location=dict(path=os.path.dirname(p), scheme='file'),
+        relativeLocation=rel
+    ))
+json.dump(entries, open(base + '/extensions.json', 'w'), indent=2)
+print('Generated extensions.json with', len(entries), 'extensions')
+"
 fi
 
 exec "$CODE_BIN" serve-web \\
