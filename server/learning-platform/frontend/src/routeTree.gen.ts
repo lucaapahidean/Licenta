@@ -17,6 +17,7 @@ import { Route as LayoutRouteImport } from './routes/_layout'
 import { Route as LayoutIndexRouteImport } from './routes/_layout/index'
 import { Route as LayoutWorkspacesRouteImport } from './routes/_layout/workspaces'
 import { Route as LayoutSettingsRouteImport } from './routes/_layout/settings'
+import { Route as LayoutGroupsRouteImport } from './routes/_layout/groups'
 import { Route as LayoutCoursesRouteImport } from './routes/_layout/courses'
 import { Route as LayoutAssignmentsRouteImport } from './routes/_layout/assignments'
 import { Route as LayoutAdminRouteImport } from './routes/_layout/admin'
@@ -62,6 +63,11 @@ const LayoutWorkspacesRoute = LayoutWorkspacesRouteImport.update({
 const LayoutSettingsRoute = LayoutSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => LayoutRoute,
+} as any)
+const LayoutGroupsRoute = LayoutGroupsRouteImport.update({
+  id: '/groups',
+  path: '/groups',
   getParentRoute: () => LayoutRoute,
 } as any)
 const LayoutCoursesRoute = LayoutCoursesRouteImport.update({
@@ -110,6 +116,7 @@ export interface FileRoutesByFullPath {
   '/admin': typeof LayoutAdminRoute
   '/assignments': typeof LayoutAssignmentsRouteWithChildren
   '/courses': typeof LayoutCoursesRouteWithChildren
+  '/groups': typeof LayoutGroupsRoute
   '/settings': typeof LayoutSettingsRoute
   '/workspaces': typeof LayoutWorkspacesRoute
   '/assignments/$assignmentId': typeof LayoutAssignmentsAssignmentIdRoute
@@ -123,6 +130,7 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
   '/admin': typeof LayoutAdminRoute
+  '/groups': typeof LayoutGroupsRoute
   '/settings': typeof LayoutSettingsRoute
   '/workspaces': typeof LayoutWorkspacesRoute
   '/': typeof LayoutIndexRoute
@@ -141,6 +149,7 @@ export interface FileRoutesById {
   '/_layout/admin': typeof LayoutAdminRoute
   '/_layout/assignments': typeof LayoutAssignmentsRouteWithChildren
   '/_layout/courses': typeof LayoutCoursesRouteWithChildren
+  '/_layout/groups': typeof LayoutGroupsRoute
   '/_layout/settings': typeof LayoutSettingsRoute
   '/_layout/workspaces': typeof LayoutWorkspacesRoute
   '/_layout/': typeof LayoutIndexRoute
@@ -160,6 +169,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/assignments'
     | '/courses'
+    | '/groups'
     | '/settings'
     | '/workspaces'
     | '/assignments/$assignmentId'
@@ -173,6 +183,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/signup'
     | '/admin'
+    | '/groups'
     | '/settings'
     | '/workspaces'
     | '/'
@@ -190,6 +201,7 @@ export interface FileRouteTypes {
     | '/_layout/admin'
     | '/_layout/assignments'
     | '/_layout/courses'
+    | '/_layout/groups'
     | '/_layout/settings'
     | '/_layout/workspaces'
     | '/_layout/'
@@ -263,6 +275,13 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof LayoutSettingsRouteImport
+      parentRoute: typeof LayoutRoute
+    }
+    '/_layout/groups': {
+      id: '/_layout/groups'
+      path: '/groups'
+      fullPath: '/groups'
+      preLoaderRoute: typeof LayoutGroupsRouteImport
       parentRoute: typeof LayoutRoute
     }
     '/_layout/courses': {
@@ -348,6 +367,7 @@ interface LayoutRouteChildren {
   LayoutAdminRoute: typeof LayoutAdminRoute
   LayoutAssignmentsRoute: typeof LayoutAssignmentsRouteWithChildren
   LayoutCoursesRoute: typeof LayoutCoursesRouteWithChildren
+  LayoutGroupsRoute: typeof LayoutGroupsRoute
   LayoutSettingsRoute: typeof LayoutSettingsRoute
   LayoutWorkspacesRoute: typeof LayoutWorkspacesRoute
   LayoutIndexRoute: typeof LayoutIndexRoute
@@ -357,6 +377,7 @@ const LayoutRouteChildren: LayoutRouteChildren = {
   LayoutAdminRoute: LayoutAdminRoute,
   LayoutAssignmentsRoute: LayoutAssignmentsRouteWithChildren,
   LayoutCoursesRoute: LayoutCoursesRouteWithChildren,
+  LayoutGroupsRoute: LayoutGroupsRoute,
   LayoutSettingsRoute: LayoutSettingsRoute,
   LayoutWorkspacesRoute: LayoutWorkspacesRoute,
   LayoutIndexRoute: LayoutIndexRoute,

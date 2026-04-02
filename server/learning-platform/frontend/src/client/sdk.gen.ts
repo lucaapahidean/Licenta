@@ -3,7 +3,7 @@
 import type { CancelablePromise } from './core/CancelablePromise';
 import { OpenAPI } from './core/OpenAPI';
 import { request as __request } from './core/request';
-import type { AssignmentsListAssignmentsData, AssignmentsListAssignmentsResponse, AssignmentsCreateAssignmentData, AssignmentsCreateAssignmentResponse, AssignmentsGetAssignmentData, AssignmentsGetAssignmentResponse, AssignmentsUpdateAssignmentData, AssignmentsUpdateAssignmentResponse, AssignmentsDeleteAssignmentData, AssignmentsDeleteAssignmentResponse, AssignmentsPublishAssignmentData, AssignmentsPublishAssignmentResponse, AssignmentsCloseAssignmentData, AssignmentsCloseAssignmentResponse, CoursesListCoursesData, CoursesListCoursesResponse, CoursesCreateCourseData, CoursesCreateCourseResponse, CoursesGetCourseData, CoursesGetCourseResponse, CoursesUpdateCourseData, CoursesUpdateCourseResponse, CoursesDeleteCourseData, CoursesDeleteCourseResponse, EnrollmentsListEnrollmentsData, EnrollmentsListEnrollmentsResponse, EnrollmentsEnrollStudentsData, EnrollmentsEnrollStudentsResponse, EnrollmentsUnenrollStudentData, EnrollmentsUnenrollStudentResponse, EvaluationsUploadEvaluationData, EvaluationsUploadEvaluationResponse, EvaluationsGetEvaluationInfoData, EvaluationsGetEvaluationInfoResponse, EvaluationsDeleteEvaluationData, EvaluationsDeleteEvaluationResponse, LoginLoginAccessTokenData, LoginLoginAccessTokenResponse, LoginTestTokenResponse, LoginRecoverPasswordData, LoginRecoverPasswordResponse, LoginResetPasswordData, LoginResetPasswordResponse, LoginRecoverPasswordHtmlContentData, LoginRecoverPasswordHtmlContentResponse, NotificationsListNotificationsData, NotificationsListNotificationsResponse, NotificationsMarkAsReadData, NotificationsMarkAsReadResponse, NotificationsMarkAllReadResponse, SubmissionsCreateSubmissionData, SubmissionsCreateSubmissionResponse, SubmissionsListSubmissionsData, SubmissionsListSubmissionsResponse, SubmissionsGetSubmissionData, SubmissionsGetSubmissionResponse, SubmissionsGetSubmissionStatusData, SubmissionsGetSubmissionStatusResponse, SubmissionsRefreshSubmissionData, SubmissionsRefreshSubmissionResponse, SubmissionsGetSubmissionLogsData, SubmissionsGetSubmissionLogsResponse, UsersReadUsersData, UsersReadUsersResponse, UsersCreateUserData, UsersCreateUserResponse, UsersReadUserMeResponse, UsersDeleteUserMeResponse, UsersUpdateUserMeData, UsersUpdateUserMeResponse, UsersUpdatePasswordMeData, UsersUpdatePasswordMeResponse, UsersRegisterUserData, UsersRegisterUserResponse, UsersReadUserByIdData, UsersReadUserByIdResponse, UsersUpdateUserData, UsersUpdateUserResponse, UsersDeleteUserData, UsersDeleteUserResponse, UtilsTestEmailData, UtilsTestEmailResponse, UtilsHealthCheckResponse, WorkspacesListImagesResponse, WorkspacesBuildImageData, WorkspacesBuildImageResponse, WorkspacesGetImageInfoData, WorkspacesGetImageInfoResponse, WorkspacesDeleteImageData, WorkspacesDeleteImageResponse, WorkspacesListInstancesResponse, WorkspacesCreateInstanceData, WorkspacesCreateInstanceResponse, WorkspacesGetInstanceStatusData, WorkspacesGetInstanceStatusResponse, WorkspacesDeleteInstanceData, WorkspacesDeleteInstanceResponse, WorkspacesGetInstanceLogsData, WorkspacesGetInstanceLogsResponse, WorkspacesDeleteSharedStorageData, WorkspacesDeleteSharedStorageResponse, WorkspacesVscodeManagerHealthResponse } from './types.gen';
+import type { AssignmentsListAssignmentsData, AssignmentsListAssignmentsResponse, AssignmentsCreateAssignmentData, AssignmentsCreateAssignmentResponse, AssignmentsGetAssignmentData, AssignmentsGetAssignmentResponse, AssignmentsUpdateAssignmentData, AssignmentsUpdateAssignmentResponse, AssignmentsDeleteAssignmentData, AssignmentsDeleteAssignmentResponse, AssignmentsGetAssignmentGroupsData, AssignmentsGetAssignmentGroupsResponse, AssignmentsPublishAssignmentData, AssignmentsPublishAssignmentResponse, AssignmentsCloseAssignmentData, AssignmentsCloseAssignmentResponse, CoursesListCoursesData, CoursesListCoursesResponse, CoursesCreateCourseData, CoursesCreateCourseResponse, CoursesGetCourseData, CoursesGetCourseResponse, CoursesUpdateCourseData, CoursesUpdateCourseResponse, CoursesDeleteCourseData, CoursesDeleteCourseResponse, EnrollmentsListEnrollmentsData, EnrollmentsListEnrollmentsResponse, EnrollmentsEnrollGroupsData, EnrollmentsEnrollGroupsResponse, EnrollmentsUnenrollGroupData, EnrollmentsUnenrollGroupResponse, EvaluationsUploadEvaluationData, EvaluationsUploadEvaluationResponse, EvaluationsGetEvaluationInfoData, EvaluationsGetEvaluationInfoResponse, EvaluationsDeleteEvaluationData, EvaluationsDeleteEvaluationResponse, GroupsListGroupsData, GroupsListGroupsResponse, GroupsCreateGroupData, GroupsCreateGroupResponse, GroupsGetGroupData, GroupsGetGroupResponse, GroupsUpdateGroupData, GroupsUpdateGroupResponse, GroupsDeleteGroupData, GroupsDeleteGroupResponse, GroupsAddMembersData, GroupsAddMembersResponse, GroupsRemoveMemberData, GroupsRemoveMemberResponse, LoginLoginAccessTokenData, LoginLoginAccessTokenResponse, LoginTestTokenResponse, LoginRecoverPasswordData, LoginRecoverPasswordResponse, LoginResetPasswordData, LoginResetPasswordResponse, LoginRecoverPasswordHtmlContentData, LoginRecoverPasswordHtmlContentResponse, NotificationsListNotificationsData, NotificationsListNotificationsResponse, NotificationsMarkAsReadData, NotificationsMarkAsReadResponse, NotificationsMarkAllReadResponse, SubmissionsCreateSubmissionData, SubmissionsCreateSubmissionResponse, SubmissionsListSubmissionsData, SubmissionsListSubmissionsResponse, SubmissionsGetSubmissionData, SubmissionsGetSubmissionResponse, SubmissionsGetSubmissionStatusData, SubmissionsGetSubmissionStatusResponse, SubmissionsRefreshSubmissionData, SubmissionsRefreshSubmissionResponse, SubmissionsGetSubmissionLogsData, SubmissionsGetSubmissionLogsResponse, UsersReadUsersData, UsersReadUsersResponse, UsersCreateUserData, UsersCreateUserResponse, UsersListStudentsData, UsersListStudentsResponse, UsersReadUserMeResponse, UsersDeleteUserMeResponse, UsersUpdateUserMeData, UsersUpdateUserMeResponse, UsersUpdatePasswordMeData, UsersUpdatePasswordMeResponse, UsersRegisterUserData, UsersRegisterUserResponse, UsersReadUserByIdData, UsersReadUserByIdResponse, UsersUpdateUserData, UsersUpdateUserResponse, UsersDeleteUserData, UsersDeleteUserResponse, UtilsTestEmailData, UtilsTestEmailResponse, UtilsHealthCheckResponse, WorkspacesListImagesResponse, WorkspacesBuildImageData, WorkspacesBuildImageResponse, WorkspacesGetImageInfoData, WorkspacesGetImageInfoResponse, WorkspacesDeleteImageData, WorkspacesDeleteImageResponse, WorkspacesListBuildsResponse, WorkspacesGetBuildLogsData, WorkspacesGetBuildLogsResponse, WorkspacesListInstancesResponse, WorkspacesCreateInstanceData, WorkspacesCreateInstanceResponse, WorkspacesGetInstanceStatusData, WorkspacesGetInstanceStatusResponse, WorkspacesDeleteInstanceData, WorkspacesDeleteInstanceResponse, WorkspacesGetInstanceLogsData, WorkspacesGetInstanceLogsResponse, WorkspacesDeleteSharedStorageData, WorkspacesDeleteSharedStorageResponse, WorkspacesVscodeManagerHealthResponse } from './types.gen';
 
 export class AssignmentsService {
     /**
@@ -113,9 +113,33 @@ export class AssignmentsService {
     }
     
     /**
-     * Publish Assignment
+     * Get Assignment Groups
+     * List which groups have visibility for this assignment.
      * @param data The data for the request.
      * @param data.assignmentId
+     * @returns AssignmentGroupPublic Successful Response
+     * @throws ApiError
+     */
+    public static getAssignmentGroups(data: AssignmentsGetAssignmentGroupsData): CancelablePromise<AssignmentsGetAssignmentGroupsResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/assignments/{assignment_id}/groups',
+            path: {
+                assignment_id: data.assignmentId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Publish Assignment
+     * Publish an assignment, making it visible only to the specified groups.
+     * The groups must be enrolled in the assignment's course.
+     * @param data The data for the request.
+     * @param data.assignmentId
+     * @param data.requestBody
      * @returns AssignmentPublic Successful Response
      * @throws ApiError
      */
@@ -126,6 +150,8 @@ export class AssignmentsService {
             path: {
                 assignment_id: data.assignmentId
             },
+            body: data.requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: 'Validation Error'
             }
@@ -264,7 +290,7 @@ export class EnrollmentsService {
      * List Enrollments
      * @param data The data for the request.
      * @param data.courseId
-     * @returns EnrollmentPublic Successful Response
+     * @returns EnrollmentWithGroup Successful Response
      * @throws ApiError
      */
     public static listEnrollments(data: EnrollmentsListEnrollmentsData): CancelablePromise<EnrollmentsListEnrollmentsResponse> {
@@ -281,14 +307,14 @@ export class EnrollmentsService {
     }
     
     /**
-     * Enroll Students
+     * Enroll Groups
      * @param data The data for the request.
      * @param data.courseId
      * @param data.requestBody
-     * @returns EnrollmentPublic Successful Response
+     * @returns EnrollmentWithGroup Successful Response
      * @throws ApiError
      */
-    public static enrollStudents(data: EnrollmentsEnrollStudentsData): CancelablePromise<EnrollmentsEnrollStudentsResponse> {
+    public static enrollGroups(data: EnrollmentsEnrollGroupsData): CancelablePromise<EnrollmentsEnrollGroupsResponse> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/courses/{course_id}/enrollments/',
@@ -304,20 +330,20 @@ export class EnrollmentsService {
     }
     
     /**
-     * Unenroll Student
+     * Unenroll Group
      * @param data The data for the request.
      * @param data.courseId
-     * @param data.studentId
+     * @param data.groupId
      * @returns Message Successful Response
      * @throws ApiError
      */
-    public static unenrollStudent(data: EnrollmentsUnenrollStudentData): CancelablePromise<EnrollmentsUnenrollStudentResponse> {
+    public static unenrollGroup(data: EnrollmentsUnenrollGroupData): CancelablePromise<EnrollmentsUnenrollGroupResponse> {
         return __request(OpenAPI, {
             method: 'DELETE',
-            url: '/api/v1/courses/{course_id}/enrollments/{student_id}',
+            url: '/api/v1/courses/{course_id}/enrollments/{group_id}',
             path: {
                 course_id: data.courseId,
-                student_id: data.studentId
+                group_id: data.groupId
             },
             errors: {
                 422: 'Validation Error'
@@ -333,6 +359,9 @@ export class EvaluationsService {
      *
      * The bundle must contain pipeline.json and optionally tests/ and scripts/.
      * It is forwarded to vscode-manager which stores it on its evaluations PVC.
+     *
+     * The assignment's max_points is automatically updated to match the
+     * pipeline's total_points, keeping a single source of truth.
      * @param data The data for the request.
      * @param data.assignmentId
      * @param data.formData
@@ -389,6 +418,165 @@ export class EvaluationsService {
             url: '/api/v1/assignments/{assignment_id}/evaluation/',
             path: {
                 assignment_id: data.assignmentId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+}
+
+export class GroupsService {
+    /**
+     * List Groups
+     * List all student groups. Accessible by admins and professors.
+     * @param data The data for the request.
+     * @param data.skip
+     * @param data.limit
+     * @returns StudentGroupsPublic Successful Response
+     * @throws ApiError
+     */
+    public static listGroups(data: GroupsListGroupsData = {}): CancelablePromise<GroupsListGroupsResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/groups/',
+            query: {
+                skip: data.skip,
+                limit: data.limit
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Create Group
+     * Create a new student group. Admin only.
+     * @param data The data for the request.
+     * @param data.requestBody
+     * @returns StudentGroupPublic Successful Response
+     * @throws ApiError
+     */
+    public static createGroup(data: GroupsCreateGroupData): CancelablePromise<GroupsCreateGroupResponse> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/groups/',
+            body: data.requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Get Group
+     * Get group details with member list. Accessible by admins and professors.
+     * @param data The data for the request.
+     * @param data.groupId
+     * @returns StudentGroupDetail Successful Response
+     * @throws ApiError
+     */
+    public static getGroup(data: GroupsGetGroupData): CancelablePromise<GroupsGetGroupResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/groups/{group_id}',
+            path: {
+                group_id: data.groupId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Update Group
+     * Update a student group. Admin only.
+     * @param data The data for the request.
+     * @param data.groupId
+     * @param data.requestBody
+     * @returns StudentGroupPublic Successful Response
+     * @throws ApiError
+     */
+    public static updateGroup(data: GroupsUpdateGroupData): CancelablePromise<GroupsUpdateGroupResponse> {
+        return __request(OpenAPI, {
+            method: 'PATCH',
+            url: '/api/v1/groups/{group_id}',
+            path: {
+                group_id: data.groupId
+            },
+            body: data.requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Delete Group
+     * Delete a student group. Admin only.
+     * @param data The data for the request.
+     * @param data.groupId
+     * @returns Message Successful Response
+     * @throws ApiError
+     */
+    public static deleteGroup(data: GroupsDeleteGroupData): CancelablePromise<GroupsDeleteGroupResponse> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/api/v1/groups/{group_id}',
+            path: {
+                group_id: data.groupId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Add Members
+     * Add students to a group. A student can only be in one group at a time;
+     * adding them here removes them from any previous group. Admin only.
+     * @param data The data for the request.
+     * @param data.groupId
+     * @param data.requestBody
+     * @returns StudentGroupDetail Successful Response
+     * @throws ApiError
+     */
+    public static addMembers(data: GroupsAddMembersData): CancelablePromise<GroupsAddMembersResponse> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/groups/{group_id}/members',
+            path: {
+                group_id: data.groupId
+            },
+            body: data.requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Remove Member
+     * Remove a student from a group. Admin only.
+     * @param data The data for the request.
+     * @param data.groupId
+     * @param data.studentId
+     * @returns Message Successful Response
+     * @throws ApiError
+     */
+    public static removeMember(data: GroupsRemoveMemberData): CancelablePromise<GroupsRemoveMemberResponse> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/api/v1/groups/{group_id}/members/{student_id}',
+            path: {
+                group_id: data.groupId,
+                student_id: data.studentId
             },
             errors: {
                 422: 'Validation Error'
@@ -555,10 +743,6 @@ export class NotificationsService {
 export class SubmissionsService {
     /**
      * Create Submission
-     * sub-create: Submit code from a running instance for evaluation.
-     *
-     * The platform looks up the assignment's vm_assignment_id (the slug
-     * that vscode-manager uses) and forwards the request.
      * @param data The data for the request.
      * @param data.formData
      * @returns SubmissionPublic Successful Response
@@ -578,7 +762,6 @@ export class SubmissionsService {
     
     /**
      * List Submissions
-     * sub-list: List submissions visible to the current user.
      * @param data The data for the request.
      * @param data.assignmentId
      * @param data.skip
@@ -603,7 +786,6 @@ export class SubmissionsService {
     
     /**
      * Get Submission
-     * sub-result: Full evaluation report. Syncs from vscode-manager if still pending.
      * @param data The data for the request.
      * @param data.submissionId
      * @returns SubmissionDetail Successful Response
@@ -624,7 +806,6 @@ export class SubmissionsService {
     
     /**
      * Get Submission Status
-     * sub-status: Quick status check with score if completed.
      * @param data The data for the request.
      * @param data.submissionId
      * @returns unknown Successful Response
@@ -645,7 +826,6 @@ export class SubmissionsService {
     
     /**
      * Refresh Submission
-     * Force-refresh submission status from vscode-manager.
      * @param data The data for the request.
      * @param data.submissionId
      * @returns SubmissionPublic Successful Response
@@ -666,7 +846,6 @@ export class SubmissionsService {
     
     /**
      * Get Submission Logs
-     * sub-logs: Raw evaluation job logs (professors only).
      * @param data The data for the request.
      * @param data.submissionId
      * @param data.lines
@@ -726,6 +905,30 @@ export class UsersService {
             url: '/api/v1/users/',
             body: data.requestBody,
             mediaType: 'application/json',
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * List Students
+     * List all student accounts. Accessible by professors and admins.
+     * Used by the enrollment dialog to find students to enroll.
+     * @param data The data for the request.
+     * @param data.skip
+     * @param data.limit
+     * @returns UsersPublic Successful Response
+     * @throws ApiError
+     */
+    public static listStudents(data: UsersListStudentsData = {}): CancelablePromise<UsersListStudentsResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/users/students',
+            query: {
+                skip: data.skip,
+                limit: data.limit
+            },
             errors: {
                 422: 'Validation Error'
             }
@@ -989,6 +1192,44 @@ export class WorkspacesService {
     }
     
     /**
+     * List Builds
+     * List all devcontainer build jobs with their current status.
+     * @returns unknown Successful Response
+     * @throws ApiError
+     */
+    public static listBuilds(): CancelablePromise<WorkspacesListBuildsResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/workspaces/builds'
+        });
+    }
+    
+    /**
+     * Get Build Logs
+     * Get logs from a build job's pod.
+     * @param data The data for the request.
+     * @param data.jobName
+     * @param data.lines
+     * @returns unknown Successful Response
+     * @throws ApiError
+     */
+    public static getBuildLogs(data: WorkspacesGetBuildLogsData): CancelablePromise<WorkspacesGetBuildLogsResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/workspaces/builds/{job_name}/logs',
+            path: {
+                job_name: data.jobName
+            },
+            query: {
+                lines: data.lines
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
      * List Instances
      * inst-list: List running instances (students see own, others see all).
      * @returns unknown Successful Response
@@ -1065,7 +1306,7 @@ export class WorkspacesService {
     
     /**
      * Get Instance Logs
-     * inst-logs: Get instance pod logs (professors/admins only).
+     * inst-logs: Get instance pod logs.
      * @param data The data for the request.
      * @param data.instanceId
      * @param data.lines

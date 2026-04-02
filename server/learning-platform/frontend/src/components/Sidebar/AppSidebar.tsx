@@ -1,4 +1,4 @@
-import { BookOpen, ClipboardList, Container, Home, Users } from "lucide-react"
+import { BookOpen, ClipboardList, Container, Home, Users, UsersRound } from "lucide-react"
 
 import { SidebarAppearance } from "@/components/Common/Appearance"
 import { Logo } from "@/components/Common/Logo"
@@ -30,6 +30,7 @@ const adminItems: Item[] = [
   { icon: BookOpen, title: "Courses", path: "/courses" },
   { icon: ClipboardList, title: "Assignments", path: "/assignments" },
   { icon: Container, title: "Workspaces", path: "/workspaces" },
+  { icon: UsersRound, title: "Groups", path: "/groups" },
   { icon: Users, title: "Admin", path: "/admin" },
 ]
 

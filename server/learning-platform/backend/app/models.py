@@ -1,3 +1,4 @@
+from typing import Optional
 import uuid
 from datetime import datetime, timezone
 from enum import Enum
@@ -85,10 +86,15 @@ class User(UserBase, table=True):
         default_factory=utcnow, sa_type=DateTime(timezone=True)
     )
     taught_courses: list["Course"] = Relationship(back_populates="professor")
-    enrollments: list["Enrollment"] = Relationship(back_populates="student")
     submissions: list["Submission"] = Relationship(back_populates="student")
     notifications: list["Notification"] = Relationship(
         back_populates="user", cascade_delete=True
+    )
+    # A student belongs to at most one group (enforced by unique constraint
+    # on StudentGroupMembership.student_id)
+    group_membership: Optional["StudentGroupMembership"] = Relationship(
+        back_populates="student",
+        sa_relationship_kwargs={"uselist": False},
     )
 
 
@@ -100,6 +106,83 @@ class UserPublic(UserBase):
 class UsersPublic(SQLModel):
     data: list[UserPublic]
     count: int
+
+
+# ═══════════════════════════════════════════════════════════════
+#  Student Group
+# ═══════════════════════════════════════════════════════════════
+
+class StudentGroupBase(SQLModel):
+    name: str = Field(max_length=255)
+
+
+class StudentGroupCreate(StudentGroupBase):
+    pass
+
+
+class StudentGroupUpdate(SQLModel):
+    name: str | None = Field(default=None, max_length=255)
+
+
+class StudentGroup(StudentGroupBase, table=True):
+    __tablename__ = "student_group"
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    created_at: datetime = Field(
+        default_factory=utcnow, sa_type=DateTime(timezone=True)
+    )
+    memberships: list["StudentGroupMembership"] = Relationship(
+        back_populates="group", cascade_delete=True
+    )
+    enrollments: list["Enrollment"] = Relationship(
+        back_populates="group", cascade_delete=True
+    )
+    assignment_groups: list["AssignmentGroup"] = Relationship(
+        back_populates="group", cascade_delete=True
+    )
+
+
+class StudentGroupPublic(StudentGroupBase):
+    id: uuid.UUID
+    created_at: datetime
+    member_count: int = 0
+
+
+class StudentGroupDetail(StudentGroupBase):
+    id: uuid.UUID
+    created_at: datetime
+    members: list[UserPublic] = []
+
+
+class StudentGroupsPublic(SQLModel):
+    data: list[StudentGroupPublic]
+    count: int
+
+
+class AddGroupMembers(SQLModel):
+    student_ids: list[uuid.UUID]
+
+
+# ═══════════════════════════════════════════════════════════════
+#  Student Group Membership (student ↔ group, one group per student)
+# ═══════════════════════════════════════════════════════════════
+
+class StudentGroupMembership(SQLModel, table=True):
+    __tablename__ = "student_group_membership"
+    __table_args__ = (
+        UniqueConstraint("student_id", name="uq_student_one_group"),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    student_id: uuid.UUID = Field(foreign_key="user.id", nullable=False)
+    group_id: uuid.UUID = Field(
+        foreign_key="student_group.id", nullable=False, ondelete="CASCADE"
+    )
+    joined_at: datetime = Field(
+        default_factory=utcnow, sa_type=DateTime(timezone=True)
+    )
+    student: User = Relationship(back_populates="group_membership")
+    group: StudentGroup = Relationship(back_populates="memberships")
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -153,38 +236,40 @@ class CoursesPublic(SQLModel):
 
 
 # ═══════════════════════════════════════════════════════════════
-#  Enrollment (Student ↔ Course)
+#  Enrollment (Group ↔ Course)
 # ═══════════════════════════════════════════════════════════════
 
 class Enrollment(SQLModel, table=True):
     __table_args__ = (
-        UniqueConstraint("student_id", "course_id", name="uq_enrollment"),
+        UniqueConstraint("group_id", "course_id", name="uq_enrollment"),
     )
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
-    student_id: uuid.UUID = Field(foreign_key="user.id", nullable=False)
-    course_id: uuid.UUID = Field(foreign_key="course.id", nullable=False, ondelete="CASCADE")
+    group_id: uuid.UUID = Field(foreign_key="student_group.id", nullable=False)
+    course_id: uuid.UUID = Field(
+        foreign_key="course.id", nullable=False, ondelete="CASCADE"
+    )
     enrolled_at: datetime = Field(
         default_factory=utcnow, sa_type=DateTime(timezone=True)
     )
-    student: User = Relationship(back_populates="enrollments")
+    group: StudentGroup = Relationship(back_populates="enrollments")
     course: Course = Relationship(back_populates="enrollments")
 
 
 class EnrollmentPublic(SQLModel):
     id: uuid.UUID
-    student_id: uuid.UUID
+    group_id: uuid.UUID
     course_id: uuid.UUID
     enrolled_at: datetime
 
 
-class EnrollmentWithStudent(EnrollmentPublic):
-    """Enriched enrollment response that includes student name and email."""
-    student_email: str
-    student_name: str | None = None
+class EnrollmentWithGroup(EnrollmentPublic):
+    """Enriched enrollment response that includes group name and member count."""
+    group_name: str
+    member_count: int = 0
 
 
-class EnrollStudents(SQLModel):
-    student_ids: list[uuid.UUID]
+class EnrollGroups(SQLModel):
+    group_ids: list[uuid.UUID]
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -199,7 +284,7 @@ class AssignmentBase(SQLModel):
 
 class AssignmentCreate(AssignmentBase):
     course_id: uuid.UUID
-    image_name: str | None = None  # vscode-manager image name
+    image_name: str | None = None
     deadline: datetime | None = None
 
 
@@ -213,20 +298,27 @@ class AssignmentUpdate(SQLModel):
 
 class Assignment(AssignmentBase, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
-    course_id: uuid.UUID = Field(foreign_key="course.id", nullable=False, ondelete="CASCADE")
+    course_id: uuid.UUID = Field(
+        foreign_key="course.id", nullable=False, ondelete="CASCADE"
+    )
     image_name: str | None = Field(default=None, max_length=200)
     status: AssignmentStatus = Field(default=AssignmentStatus.DRAFT)
     deadline: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
-    # Stores the pipeline.json summary after eval upload
     pipeline_config: dict | None = Field(default=None, sa_column=Column(JSON))
     evaluation_uploaded: bool = Field(default=False)
-    # The assignment_id string used in vscode-manager (slug)
     vm_assignment_id: str | None = Field(default=None, max_length=200)
-    created_at: datetime = Field(default_factory=utcnow, sa_type=DateTime(timezone=True))
-    published_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    created_at: datetime = Field(
+        default_factory=utcnow, sa_type=DateTime(timezone=True)
+    )
+    published_at: datetime | None = Field(
+        default=None, sa_type=DateTime(timezone=True)
+    )
 
     course: Course = Relationship(back_populates="assignments")
     submissions: list["Submission"] = Relationship(back_populates="assignment")
+    visible_groups: list["AssignmentGroup"] = Relationship(
+        back_populates="assignment", cascade_delete=True
+    )
 
 
 class AssignmentPublic(AssignmentBase):
@@ -245,13 +337,46 @@ class AssignmentsPublic(SQLModel):
     count: int
 
 
+class PublishAssignmentBody(SQLModel):
+    """Body for publishing an assignment — specifies which enrolled groups
+    will be able to see it."""
+    group_ids: list[uuid.UUID]
+
+
+# ═══════════════════════════════════════════════════════════════
+#  Assignment ↔ Group visibility (many-to-many)
+# ═══════════════════════════════════════════════════════════════
+
+class AssignmentGroup(SQLModel, table=True):
+    __tablename__ = "assignment_group"
+    __table_args__ = (
+        UniqueConstraint(
+            "assignment_id", "group_id", name="uq_assignment_group"
+        ),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    assignment_id: uuid.UUID = Field(
+        foreign_key="assignment.id", nullable=False, ondelete="CASCADE"
+    )
+    group_id: uuid.UUID = Field(
+        foreign_key="student_group.id", nullable=False, ondelete="CASCADE"
+    )
+    assignment: Assignment = Relationship(back_populates="visible_groups")
+    group: StudentGroup = Relationship(back_populates="assignment_groups")
+
+
+class AssignmentGroupPublic(SQLModel):
+    group_id: uuid.UUID
+    group_name: str
+
+
 # ═══════════════════════════════════════════════════════════════
 #  Submission
 # ═══════════════════════════════════════════════════════════════
 
 class Submission(SQLModel, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
-    # The submission_id returned by vscode-manager (e.g. "sub-alice-8b163b9b")
     vm_submission_id: str = Field(unique=True, max_length=200)
     assignment_id: uuid.UUID = Field(foreign_key="assignment.id", nullable=False)
     student_id: uuid.UUID = Field(foreign_key="user.id", nullable=False)
@@ -262,8 +387,12 @@ class Submission(SQLModel, table=True):
     percentage: float | None = None
     report: dict | None = Field(default=None, sa_column=Column(JSON))
     is_late: bool = Field(default=False)
-    submitted_at: datetime = Field(default_factory=utcnow, sa_type=DateTime(timezone=True))
-    evaluated_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    submitted_at: datetime = Field(
+        default_factory=utcnow, sa_type=DateTime(timezone=True)
+    )
+    evaluated_at: datetime | None = Field(
+        default=None, sa_type=DateTime(timezone=True)
+    )
 
     student: User = Relationship(back_populates="submissions")
     assignment: Assignment = Relationship(back_populates="submissions")
@@ -298,13 +427,17 @@ class SubmissionsPublic(SQLModel):
 
 class Notification(SQLModel, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
-    user_id: uuid.UUID = Field(foreign_key="user.id", nullable=False, ondelete="CASCADE")
+    user_id: uuid.UUID = Field(
+        foreign_key="user.id", nullable=False, ondelete="CASCADE"
+    )
     type: NotificationType
     title: str = Field(max_length=255)
     message: str = Field(sa_column=Column(Text))
     is_read: bool = Field(default=False)
     related_url: str | None = None
-    created_at: datetime = Field(default_factory=utcnow, sa_type=DateTime(timezone=True))
+    created_at: datetime = Field(
+        default_factory=utcnow, sa_type=DateTime(timezone=True)
+    )
     user: User = Relationship(back_populates="notifications")
 
 

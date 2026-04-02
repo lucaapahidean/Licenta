@@ -7,13 +7,29 @@ from sqlmodel import col, func, select
 
 from app.api.deps import CurrentUser, ProfessorUser, SessionDep
 from app.models import (
-    Assignment, AssignmentCreate, AssignmentPublic, AssignmentsPublic,
-    AssignmentStatus, AssignmentUpdate, Course, Enrollment, Message,
-    Notification, NotificationType, UserRole,
+    Assignment,
+    AssignmentCreate,
+    AssignmentGroup,
+    AssignmentGroupPublic,
+    AssignmentPublic,
+    AssignmentsPublic,
+    AssignmentStatus,
+    AssignmentUpdate,
+    Course,
+    Enrollment,
+    Message,
+    Notification,
+    NotificationType,
+    PublishAssignmentBody,
+    StudentGroup,
+    StudentGroupMembership,
+    UserRole,
 )
 
 router = APIRouter(prefix="/assignments", tags=["assignments"])
 
+
+# ── Helpers ────────────────────────────────────────────────────
 
 def _check_course_ownership(session, current_user, course_id):
     course = session.get(Course, course_id)
@@ -24,10 +40,35 @@ def _check_course_ownership(session, current_user, course_id):
     return course
 
 
+def _student_group_id(session, student_id: uuid.UUID) -> uuid.UUID | None:
+    """Return the group_id for a student, or None."""
+    membership = session.exec(
+        select(StudentGroupMembership).where(
+            StudentGroupMembership.student_id == student_id
+        )
+    ).first()
+    return membership.group_id if membership else None
+
+
+def _student_visible_assignment_ids(session, student_id: uuid.UUID):
+    """Subquery: assignment IDs visible to a student via their group."""
+    group_id = _student_group_id(session, student_id)
+    if group_id is None:
+        return []
+    return select(AssignmentGroup.assignment_id).where(
+        AssignmentGroup.group_id == group_id
+    )
+
+
+# ── List assignments ──────────────────────────────────────────
+
 @router.get("/", response_model=AssignmentsPublic)
 def list_assignments(
-    session: SessionDep, current_user: CurrentUser,
-    course_id: uuid.UUID | None = None, skip: int = 0, limit: int = 100,
+    session: SessionDep,
+    current_user: CurrentUser,
+    course_id: uuid.UUID | None = None,
+    skip: int = 0,
+    limit: int = 100,
 ) -> Any:
     base = select(Assignment)
     cnt = select(func.count()).select_from(Assignment)
@@ -37,54 +78,156 @@ def list_assignments(
         cnt = cnt.where(Assignment.course_id == course_id)
 
     if current_user.role == UserRole.STUDENT:
-        enrolled = select(Enrollment.course_id).where(Enrollment.student_id == current_user.id)
-        visible = [AssignmentStatus.PUBLISHED, AssignmentStatus.CLOSED]
-        base = base.where(Assignment.course_id.in_(enrolled), Assignment.status.in_(visible))
-        cnt = cnt.where(Assignment.course_id.in_(enrolled), Assignment.status.in_(visible))
+        group_id = _student_group_id(session, current_user.id)
+        if group_id is None:
+            return AssignmentsPublic(data=[], count=0)
+
+        # Courses the student's group is enrolled in
+        enrolled = select(Enrollment.course_id).where(
+            Enrollment.group_id == group_id
+        )
+        # Assignments where the student's group has been granted visibility
+        visible = select(AssignmentGroup.assignment_id).where(
+            AssignmentGroup.group_id == group_id
+        )
+        allowed_statuses = [AssignmentStatus.PUBLISHED, AssignmentStatus.CLOSED]
+
+        base = base.where(
+            Assignment.course_id.in_(enrolled),
+            Assignment.status.in_(allowed_statuses),
+            Assignment.id.in_(visible),
+        )
+        cnt = cnt.where(
+            Assignment.course_id.in_(enrolled),
+            Assignment.status.in_(allowed_statuses),
+            Assignment.id.in_(visible),
+        )
     elif current_user.role == UserRole.PROFESSOR:
-        owned = select(Course.id).where(Course.professor_id == current_user.id)
+        owned = select(Course.id).where(
+            Course.professor_id == current_user.id
+        )
         base = base.where(Assignment.course_id.in_(owned))
         cnt = cnt.where(Assignment.course_id.in_(owned))
 
     count = session.exec(cnt).one()
-    data = session.exec(base.offset(skip).limit(limit).order_by(col(Assignment.created_at).desc())).all()
+    data = session.exec(
+        base.offset(skip)
+        .limit(limit)
+        .order_by(col(Assignment.created_at).desc())
+    ).all()
     return AssignmentsPublic(data=data, count=count)
 
 
+# ── Get single assignment ─────────────────────────────────────
+
 @router.get("/{assignment_id}", response_model=AssignmentPublic)
-def get_assignment(session: SessionDep, current_user: CurrentUser, assignment_id: uuid.UUID) -> Any:
+def get_assignment(
+    session: SessionDep,
+    current_user: CurrentUser,
+    assignment_id: uuid.UUID,
+) -> Any:
     a = session.get(Assignment, assignment_id)
     if not a:
         raise HTTPException(status_code=404, detail="Assignment not found")
+
     if current_user.role == UserRole.STUDENT:
-        e = session.exec(select(Enrollment).where(
-            Enrollment.student_id == current_user.id, Enrollment.course_id == a.course_id
-        )).first()
-        if not e:
+        group_id = _student_group_id(session, current_user.id)
+        if group_id is None:
+            raise HTTPException(status_code=403, detail="Not in any group")
+        # Check enrollment
+        enrolled = session.exec(
+            select(Enrollment).where(
+                Enrollment.group_id == group_id,
+                Enrollment.course_id == a.course_id,
+            )
+        ).first()
+        if not enrolled:
             raise HTTPException(status_code=403, detail="Not enrolled")
         if a.status not in (AssignmentStatus.PUBLISHED, AssignmentStatus.CLOSED):
             raise HTTPException(status_code=403, detail="Assignment not available")
+        # Check group visibility
+        visible = session.exec(
+            select(AssignmentGroup).where(
+                AssignmentGroup.assignment_id == a.id,
+                AssignmentGroup.group_id == group_id,
+            )
+        ).first()
+        if not visible:
+            raise HTTPException(
+                status_code=403,
+                detail="Assignment not available for your group",
+            )
     elif current_user.role == UserRole.PROFESSOR:
         course = session.get(Course, a.course_id)
         if course and course.professor_id != current_user.id:
             raise HTTPException(status_code=403, detail="Not your course")
+
     return a
 
 
+# ── Get assignment visible groups ─────────────────────────────
+
+@router.get(
+    "/{assignment_id}/groups", response_model=list[AssignmentGroupPublic]
+)
+def get_assignment_groups(
+    session: SessionDep,
+    current_user: ProfessorUser,
+    assignment_id: uuid.UUID,
+) -> Any:
+    """List which groups have visibility for this assignment."""
+    a = session.get(Assignment, assignment_id)
+    if not a:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    _check_course_ownership(session, current_user, a.course_id)
+
+    ags = session.exec(
+        select(AssignmentGroup).where(
+            AssignmentGroup.assignment_id == assignment_id
+        )
+    ).all()
+    result = []
+    for ag in ags:
+        group = session.get(StudentGroup, ag.group_id)
+        if group:
+            result.append(
+                AssignmentGroupPublic(
+                    group_id=group.id, group_name=group.name
+                )
+            )
+    return result
+
+
+# ── Create assignment ─────────────────────────────────────────
+
 @router.post("/", response_model=AssignmentPublic)
-def create_assignment(*, session: SessionDep, current_user: ProfessorUser, body: AssignmentCreate) -> Any:
+def create_assignment(
+    *,
+    session: SessionDep,
+    current_user: ProfessorUser,
+    body: AssignmentCreate,
+) -> Any:
     _check_course_ownership(session, current_user, body.course_id)
-    # Generate a slug for vscode-manager's assignment_id
     slug = f"assign-{uuid.uuid4().hex[:8]}"
-    assignment = Assignment.model_validate(body, update={"vm_assignment_id": slug})
+    assignment = Assignment.model_validate(
+        body, update={"vm_assignment_id": slug}
+    )
     session.add(assignment)
     session.commit()
     session.refresh(assignment)
     return assignment
 
 
+# ── Update assignment ─────────────────────────────────────────
+
 @router.patch("/{assignment_id}", response_model=AssignmentPublic)
-def update_assignment(*, session: SessionDep, current_user: ProfessorUser, assignment_id: uuid.UUID, body: AssignmentUpdate) -> Any:
+def update_assignment(
+    *,
+    session: SessionDep,
+    current_user: ProfessorUser,
+    assignment_id: uuid.UUID,
+    body: AssignmentUpdate,
+) -> Any:
     a = session.get(Assignment, assignment_id)
     if not a:
         raise HTTPException(status_code=404, detail="Assignment not found")
@@ -96,43 +239,98 @@ def update_assignment(*, session: SessionDep, current_user: ProfessorUser, assig
     return a
 
 
+# ── Publish assignment (with group selection) ─────────────────
+
 @router.post("/{assignment_id}/publish", response_model=AssignmentPublic)
-def publish_assignment(session: SessionDep, current_user: ProfessorUser, assignment_id: uuid.UUID) -> Any:
+def publish_assignment(
+    *,
+    session: SessionDep,
+    current_user: ProfessorUser,
+    assignment_id: uuid.UUID,
+    body: PublishAssignmentBody,
+) -> Any:
+    """Publish an assignment, making it visible only to the specified groups.
+    The groups must be enrolled in the assignment's course."""
     a = session.get(Assignment, assignment_id)
     if not a:
         raise HTTPException(status_code=404, detail="Assignment not found")
     if a.status != AssignmentStatus.DRAFT:
-        raise HTTPException(status_code=400, detail="Only drafts can be published")
+        raise HTTPException(
+            status_code=400, detail="Only drafts can be published"
+        )
     course = _check_course_ownership(session, current_user, a.course_id)
+
+    if not body.group_ids:
+        raise HTTPException(
+            status_code=400,
+            detail="At least one group must be selected for publishing",
+        )
+
+    # Validate all groups are enrolled in this course
+    enrolled_group_ids = set(
+        session.exec(
+            select(Enrollment.group_id).where(
+                Enrollment.course_id == a.course_id
+            )
+        ).all()
+    )
+    for gid in body.group_ids:
+        if gid not in enrolled_group_ids:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Group {gid} is not enrolled in this course",
+            )
 
     a.status = AssignmentStatus.PUBLISHED
     a.published_at = datetime.now(timezone.utc)
     session.add(a)
 
-    # Notify enrolled students (FR-044)
-    enrollments = session.exec(select(Enrollment).where(Enrollment.course_id == a.course_id)).all()
-    for e in enrollments:
-        n = Notification(
-            user_id=e.student_id,
-            type=NotificationType.NEW_ASSIGNMENT,
-            title=f"New Assignment: {a.title}",
-            message=f"A new assignment '{a.title}' has been published in {course.name}.",
-            related_url=f"/assignments/{a.id}",
-        )
-        session.add(n)
+    # Create visibility entries
+    for gid in body.group_ids:
+        ag = AssignmentGroup(assignment_id=a.id, group_id=gid)
+        session.add(ag)
+
+    # Notify students in the selected groups
+    for gid in body.group_ids:
+        memberships = session.exec(
+            select(StudentGroupMembership).where(
+                StudentGroupMembership.group_id == gid
+            )
+        ).all()
+        for m in memberships:
+            n = Notification(
+                user_id=m.student_id,
+                type=NotificationType.NEW_ASSIGNMENT,
+                title=f"New Assignment: {a.title}",
+                message=(
+                    f"A new assignment '{a.title}' has been published "
+                    f"in {course.name}."
+                ),
+                related_url=f"/assignments/{a.id}",
+            )
+            session.add(n)
 
     session.commit()
     session.refresh(a)
     return a
 
 
+# ── Close assignment ──────────────────────────────────────────
+
 @router.post("/{assignment_id}/close", response_model=AssignmentPublic)
-def close_assignment(session: SessionDep, current_user: ProfessorUser, assignment_id: uuid.UUID) -> Any:
+def close_assignment(
+    session: SessionDep,
+    current_user: ProfessorUser,
+    assignment_id: uuid.UUID,
+) -> Any:
     a = session.get(Assignment, assignment_id)
     if not a:
         raise HTTPException(status_code=404, detail="Assignment not found")
     if a.status != AssignmentStatus.PUBLISHED:
-        raise HTTPException(status_code=400, detail="Only published assignments can be closed")
+        raise HTTPException(
+            status_code=400,
+            detail="Only published assignments can be closed",
+        )
     _check_course_ownership(session, current_user, a.course_id)
     a.status = AssignmentStatus.CLOSED
     session.add(a)
@@ -141,13 +339,22 @@ def close_assignment(session: SessionDep, current_user: ProfessorUser, assignmen
     return a
 
 
+# ── Delete assignment ─────────────────────────────────────────
+
 @router.delete("/{assignment_id}")
-def delete_assignment(session: SessionDep, current_user: ProfessorUser, assignment_id: uuid.UUID) -> Message:
+def delete_assignment(
+    session: SessionDep,
+    current_user: ProfessorUser,
+    assignment_id: uuid.UUID,
+) -> Message:
     a = session.get(Assignment, assignment_id)
     if not a:
         raise HTTPException(status_code=404, detail="Assignment not found")
     if a.status not in (AssignmentStatus.DRAFT, AssignmentStatus.ARCHIVED):
-        raise HTTPException(status_code=400, detail="Can only delete draft or archived assignments")
+        raise HTTPException(
+            status_code=400,
+            detail="Can only delete draft or archived assignments",
+        )
     _check_course_ownership(session, current_user, a.course_id)
     session.delete(a)
     session.commit()

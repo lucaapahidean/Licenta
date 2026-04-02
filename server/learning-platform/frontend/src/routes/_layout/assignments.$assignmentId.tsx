@@ -9,6 +9,7 @@ import {
   Send,
   Square,
   Upload,
+  UsersRound,
   XCircle,
 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
@@ -22,6 +23,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogClose,
@@ -104,20 +106,29 @@ function AssignmentDetail() {
     enabled: isStudent,
   })
 
+  // Groups that have visibility for this assignment (professor view)
+  const { data: assignmentGroups } = useQuery({
+    queryKey: ["assignment-groups", assignmentId],
+    queryFn: () => apiJson(`/api/v1/assignments/${assignmentId}/groups`),
+    enabled: isProfessor && !!assignment,
+  })
+
   // ── Instance state ────────────────────────────────────────
 
   const [launchedInstanceId, setLaunchedInstanceId] = useState<string | null>(
     null,
   )
 
-  const existingInstance = instances?.find?.((i: any) => i.status === "Running" || i.status === "Unhealthy/Starting")
+  const existingInstance = instances?.find?.(
+    (i: any) => i.status === "Running" || i.status === "Unhealthy/Starting",
+  )
 
-  const trackingInstanceId = launchedInstanceId || existingInstance?.instance_id || null
+  const trackingInstanceId =
+    launchedInstanceId || existingInstance?.instance_id || null
 
   const { data: instanceDetail } = useQuery({
     queryKey: ["instance-detail", trackingInstanceId],
-    queryFn: () =>
-      api(`/api/v1/workspaces/instances/${trackingInstanceId}`),
+    queryFn: () => api(`/api/v1/workspaces/instances/${trackingInstanceId}`),
     enabled: !!trackingInstanceId,
     refetchInterval: (query) => {
       const detail = query.state.data as any
@@ -136,7 +147,8 @@ function AssignmentDetail() {
 
   const { data: instanceLogs } = useQuery({
     queryKey: ["instance-logs", trackingInstanceId],
-    queryFn: () => api(`/api/v1/workspaces/instances/${trackingInstanceId}/logs?lines=50`),
+    queryFn: () =>
+      api(`/api/v1/workspaces/instances/${trackingInstanceId}/logs?lines=50`),
     enabled: !!trackingInstanceId && isPodRunning && !isOlder,
     refetchInterval: (query) => {
       const data = query.state.data as any
@@ -145,21 +157,25 @@ function AssignmentDetail() {
     },
   })
 
-  const logsText = typeof instanceLogs === "string" ? instanceLogs : JSON.stringify(instanceLogs || {})
-  
+  const logsText =
+    typeof instanceLogs === "string"
+      ? instanceLogs
+      : JSON.stringify(instanceLogs || {})
+
   // ── Delay Logic for Nginx Ingress ─────────────────────────
-  const logsIndicateReady = isPodRunning && (isOlder || logsText.includes("Web UI available at"))
+  const logsIndicateReady =
+    isPodRunning && (isOlder || logsText.includes("Web UI available at"))
   const [instanceReady, setInstanceReady] = useState(false)
 
   useEffect(() => {
     if (logsIndicateReady && !instanceReady) {
-      // If it's an older instance, we don't need a delay. If it's fresh, wait 3 seconds for K8s Ingress.
-      const delay = isOlder ? 0 : 3000;
+      const delay = isOlder ? 0 : 3000
       const timer = setTimeout(() => {
         setInstanceReady(true)
       }, delay)
       return () => clearTimeout(timer)
-    } else if (!logsIndicateReady && instanceReady) {
+    }
+    if (!logsIndicateReady && instanceReady) {
       setInstanceReady(false)
     }
   }, [logsIndicateReady, instanceReady, isOlder])
@@ -217,21 +233,11 @@ function AssignmentDetail() {
     onError: (e: Error) => showErrorToast(e.message),
   })
 
-  const publishMutation = useMutation({
-    mutationFn: () =>
-      apiJson(`/api/v1/assignments/${assignmentId}/publish`, {
-        method: "POST",
-      }),
-    onSuccess: () => {
-      showSuccessToast("Assignment published — students notified")
-      qc.invalidateQueries({ queryKey: ["assignment", assignmentId] })
-    },
-    onError: (e: Error) => showErrorToast(e.message),
-  })
-
   const closeMutation = useMutation({
     mutationFn: () =>
-      apiJson(`/api/v1/assignments/${assignmentId}/close`, { method: "POST" }),
+      apiJson(`/api/v1/assignments/${assignmentId}/close`, {
+        method: "POST",
+      }),
     onSuccess: () => {
       showSuccessToast("Assignment closed")
       qc.invalidateQueries({ queryKey: ["assignment", assignmentId] })
@@ -245,6 +251,9 @@ function AssignmentDetail() {
     onSuccess: () =>
       qc.invalidateQueries({ queryKey: ["submissions", assignmentId] }),
   })
+
+  // ── Publish dialog state ──────────────────────────────────
+  const [publishOpen, setPublishOpen] = useState(false)
 
   // ── Loading ───────────────────────────────────────────────
 
@@ -264,8 +273,6 @@ function AssignmentDetail() {
       </p>
     )
   }
-
-  // ── Points display helper ─────────────────────────────────
 
   const pointsText = assignment.evaluation_uploaded
     ? `${assignment.max_points} points`
@@ -309,13 +316,9 @@ function AssignmentDetail() {
             {assignment.status}
           </Badge>
           {isProfessor && assignment.status === "draft" && (
-            <LoadingButton
-              size="sm"
-              onClick={() => publishMutation.mutate()}
-              loading={publishMutation.isPending}
-            >
+            <Button size="sm" onClick={() => setPublishOpen(true)}>
               Publish
-            </LoadingButton>
+            </Button>
           )}
           {isProfessor && assignment.status === "published" && (
             <LoadingButton
@@ -330,6 +333,16 @@ function AssignmentDetail() {
         </div>
       </div>
 
+      {/* Publish dialog */}
+      {isProfessor && (
+        <PublishDialog
+          assignmentId={assignmentId}
+          courseId={assignment.course_id}
+          open={publishOpen}
+          onOpenChange={setPublishOpen}
+        />
+      )}
+
       {/* Description */}
       {assignment.description && (
         <Card>
@@ -339,7 +352,30 @@ function AssignmentDetail() {
         </Card>
       )}
 
-      {/* Professor: Assignment Settings (image + deadline) */}
+      {/* Professor: visible groups */}
+      {isProfessor &&
+        assignment.status !== "draft" &&
+        assignmentGroups &&
+        assignmentGroups.length > 0 && (
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <UsersRound className="h-4 w-4" /> Visible to Groups
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="flex flex-wrap gap-2">
+                {assignmentGroups.map((ag: any) => (
+                  <Badge key={ag.group_id} variant="secondary">
+                    {ag.group_name}
+                  </Badge>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+      {/* Professor: Assignment Settings */}
       {isProfessor && (
         <AssignmentSettingsCard
           assignment={assignment}
@@ -349,10 +385,7 @@ function AssignmentDetail() {
 
       {/* Professor: Evaluation Bundle Upload */}
       {isProfessor && (
-        <EvalUploadCard
-          assignment={assignment}
-          assignmentId={assignmentId}
-        />
+        <EvalUploadCard assignment={assignment} assignmentId={assignmentId} />
       )}
 
       {/* Student: Workspace Area */}
@@ -371,7 +404,6 @@ function AssignmentDetail() {
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
-              {/* Waiting state */}
               {instanceWaiting && (
                 <div className="flex flex-col items-center justify-center gap-4 py-12 rounded-lg border border-dashed">
                   <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -380,8 +412,7 @@ function AssignmentDetail() {
                       Setting up your workspace
                     </p>
                     <p className="text-xs text-muted-foreground mt-1">
-                      This usually takes 30–60 seconds. The editor will appear
-                      automatically when ready.
+                      This usually takes 30–60 seconds.
                     </p>
                   </div>
                   <LoadingButton
@@ -396,7 +427,6 @@ function AssignmentDetail() {
                 </div>
               )}
 
-              {/* Not launched yet */}
               {!hasInstance && (
                 <LoadingButton
                   onClick={() => launchMutation.mutate()}
@@ -407,7 +437,6 @@ function AssignmentDetail() {
                 </LoadingButton>
               )}
 
-              {/* Ready — show controls and iframe */}
               {instanceReady && (
                 <>
                   <div className="flex items-center gap-3 flex-wrap">
@@ -529,6 +558,143 @@ function AssignmentDetail() {
         </Card>
       )}
     </div>
+  )
+}
+
+// ── Publish Dialog ────────────────────────────────────────────
+
+function PublishDialog({
+  assignmentId,
+  courseId,
+  open,
+  onOpenChange,
+}: {
+  assignmentId: string
+  courseId: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const [selectedGroups, setSelectedGroups] = useState<string[]>([])
+  const qc = useQueryClient()
+  const { showSuccessToast, showErrorToast } = useCustomToast()
+
+  // Fetch enrolled groups for this course
+  const { data: enrollments, isLoading } = useQuery({
+    queryKey: ["enrollments", courseId],
+    queryFn: () => apiJson(`/api/v1/courses/${courseId}/enrollments/`),
+    enabled: open,
+  })
+
+  const publishMutation = useMutation({
+    mutationFn: () =>
+      fetch(`${OpenAPI.BASE}/api/v1/assignments/${assignmentId}/publish`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${localStorage.getItem("access_token")}`,
+        },
+        body: JSON.stringify({ group_ids: selectedGroups }),
+      }).then(async (r) => {
+        if (!r.ok) {
+          const b = await r.json().catch(() => ({}))
+          throw new Error(b.detail || "Publish failed")
+        }
+        return r.json()
+      }),
+    onSuccess: () => {
+      showSuccessToast("Assignment published — selected groups notified")
+      onOpenChange(false)
+      setSelectedGroups([])
+      qc.invalidateQueries({ queryKey: ["assignment", assignmentId] })
+      qc.invalidateQueries({ queryKey: ["assignment-groups", assignmentId] })
+    },
+    onError: (e: Error) => showErrorToast(e.message),
+  })
+
+  const toggle = (id: string) =>
+    setSelectedGroups((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    )
+
+  const selectAll = () => {
+    if (!enrollments) return
+    setSelectedGroups(enrollments.map((e: any) => e.group_id))
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Publish Assignment</DialogTitle>
+          <DialogDescription>
+            Select which enrolled groups will be able to see this assignment.
+            Only students in selected groups will be notified and have access.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="py-4 max-h-80 overflow-y-auto">
+          {isLoading ? (
+            <p className="text-sm text-muted-foreground text-center py-4">
+              Loading enrolled groups...
+            </p>
+          ) : !enrollments || enrollments.length === 0 ? (
+            <p className="text-sm text-muted-foreground text-center py-4">
+              No groups are enrolled in this course. An administrator must
+              enroll groups first.
+            </p>
+          ) : (
+            <>
+              <div className="flex justify-end mb-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-xs"
+                  onClick={selectAll}
+                >
+                  Select all
+                </Button>
+              </div>
+              <div className="flex flex-col gap-2">
+                {enrollments.map((e: any) => (
+                  <label
+                    key={e.group_id}
+                    htmlFor={`enrollment-${e.group_id}`}
+                    className="flex items-center gap-3 p-2 rounded-md hover:bg-muted cursor-pointer"
+                  >
+                    <Checkbox
+                      id={`enrollment-${e.group_id}`}
+                      checked={selectedGroups.includes(e.group_id)}
+                      onCheckedChange={() => toggle(e.group_id)}
+                    />
+                    <div className="flex flex-col">
+                      <span className="text-sm font-medium">
+                        {e.group_name}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {e.member_count} member
+                        {e.member_count !== 1 ? "s" : ""}
+                      </span>
+                    </div>
+                  </label>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="outline">Cancel</Button>
+          </DialogClose>
+          <LoadingButton
+            onClick={() => publishMutation.mutate()}
+            loading={publishMutation.isPending}
+            disabled={selectedGroups.length === 0}
+          >
+            Publish to {selectedGroups.length} group
+            {selectedGroups.length !== 1 ? "s" : ""}
+          </LoadingButton>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -867,9 +1033,7 @@ function EvalUploadCard({
         },
       ).then(async (r) => {
         const body = await r.json().catch(() => ({}))
-        if (!r.ok) {
-          throw new Error(body.detail || "Upload failed")
-        }
+        if (!r.ok) throw new Error(body.detail || "Upload failed")
         return body
       })
     },

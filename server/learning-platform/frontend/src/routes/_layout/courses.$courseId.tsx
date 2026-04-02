@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, Link } from "@tanstack/react-router"
-import { Plus, Trash2, UserPlus } from "lucide-react"
+import { Plus, Trash2, UsersRound } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { OpenAPI } from "@/client"
 import { Badge } from "@/components/ui/badge"
@@ -49,6 +49,7 @@ function CourseDetail() {
   const { user } = useAuth()
   const queryClient = useQueryClient()
   const { showSuccessToast, showErrorToast } = useCustomToast()
+  const isAdmin = user?.role === "admin"
   const isProfOrAdmin = user?.role === "professor" || user?.role === "admin"
 
   const { data: course, isLoading } = useQuery({
@@ -61,6 +62,7 @@ function CourseDetail() {
     queryFn: () => apiFetch(`/api/v1/assignments/?course_id=${courseId}`),
   })
 
+  // Enrollments are now group-based; professors can view, admins can modify
   const { data: enrollments } = useQuery({
     queryKey: ["enrollments", courseId],
     queryFn: () => apiFetch(`/api/v1/courses/${courseId}/enrollments/`),
@@ -83,10 +85,12 @@ function CourseDetail() {
     enabled: createOpen && isProfOrAdmin,
   })
 
-  // Close the image combobox dropdown on outside click
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
-      if (comboboxRef.current && !comboboxRef.current.contains(e.target as Node)) {
+      if (
+        comboboxRef.current &&
+        !comboboxRef.current.contains(e.target as Node)
+      ) {
         setImageDropdownOpen(false)
       }
     }
@@ -94,10 +98,10 @@ function CourseDetail() {
     return () => document.removeEventListener("mousedown", handleClick)
   }, [])
 
-  const filteredImages = (availableImages as any[] | undefined)?.filter(
-    (img: any) =>
+  const filteredImages =
+    (availableImages as any[] | undefined)?.filter((img: any) =>
       img.image_name.toLowerCase().includes(imageSearch.toLowerCase()),
-  ) ?? []
+    ) ?? []
 
   const createAssignment = useMutation({
     mutationFn: () =>
@@ -108,7 +112,9 @@ function CourseDetail() {
           description: newDesc || undefined,
           course_id: courseId,
           image_name: newImage || undefined,
-          deadline: newDeadline ? new Date(newDeadline).toISOString() : undefined,
+          deadline: newDeadline
+            ? new Date(newDeadline).toISOString()
+            : undefined,
         }),
       }),
     onSuccess: () => {
@@ -127,14 +133,14 @@ function CourseDetail() {
     onError: (err: Error) => showErrorToast(err.message),
   })
 
-  // ── Unenroll Mutation ─────────────────────────────────────
+  // ── Unenroll group (admin only) ───────────────────────────
   const unenrollMutation = useMutation({
-    mutationFn: (studentId: string) =>
-      apiFetch(`/api/v1/courses/${courseId}/enrollments/${studentId}`, {
+    mutationFn: (groupId: string) =>
+      apiFetch(`/api/v1/courses/${courseId}/enrollments/${groupId}`, {
         method: "DELETE",
       }),
     onSuccess: () => {
-      showSuccessToast("Student unenrolled")
+      showSuccessToast("Group unenrolled")
       queryClient.invalidateQueries({ queryKey: ["enrollments", courseId] })
     },
     onError: (err: Error) => showErrorToast(err.message),
@@ -327,23 +333,28 @@ function CourseDetail() {
         )}
       </div>
 
-      {/* Enrollments — professors only */}
+      {/* Enrolled Groups — visible to professors and admins */}
       {isProfOrAdmin && (
         <div>
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-xl font-semibold">
-              Enrolled Students ({enrollments?.length || 0})
+              Enrolled Groups ({enrollments?.length || 0})
             </h2>
-            <EnrollStudentsDialog
-              courseId={courseId}
-              enrolledIds={(enrollments || []).map((e: any) => e.student_id)}
-            />
+            {isAdmin && (
+              <EnrollGroupsDialog
+                courseId={courseId}
+                enrolledGroupIds={(enrollments || []).map(
+                  (e: any) => e.group_id,
+                )}
+              />
+            )}
           </div>
           {!enrollments || enrollments.length === 0 ? (
             <Card>
               <CardContent className="py-8 text-center text-muted-foreground">
-                No students enrolled yet. Click "Enroll Students" above to add
-                them.
+                {isAdmin
+                  ? 'No groups enrolled yet. Click "Enroll Groups" above to add them.'
+                  : "No groups enrolled yet. An administrator must enroll groups."}
               </CardContent>
             </Card>
           ) : (
@@ -353,28 +364,30 @@ function CourseDetail() {
                   key={e.id}
                   className="flex items-center justify-between p-3 rounded-lg border"
                 >
-                  <div className="flex flex-col">
-                    <span className="text-sm font-medium">
-                      {e.student_name || e.student_email || e.student_id}
-                    </span>
-                    {e.student_name && e.student_email && (
-                      <span className="text-xs text-muted-foreground">
-                        {e.student_email}
+                  <div className="flex items-center gap-3">
+                    <UsersRound className="h-4 w-4 text-muted-foreground" />
+                    <div className="flex flex-col">
+                      <span className="text-sm font-medium">
+                        {e.group_name}
                       </span>
-                    )}
-                    <span className="text-xs text-muted-foreground">
-                      Enrolled {new Date(e.enrolled_at).toLocaleDateString()}
-                    </span>
+                      <span className="text-xs text-muted-foreground">
+                        {e.member_count} member
+                        {e.member_count !== 1 ? "s" : ""} — Enrolled{" "}
+                        {new Date(e.enrolled_at).toLocaleDateString()}
+                      </span>
+                    </div>
                   </div>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-destructive"
-                    onClick={() => unenrollMutation.mutate(e.student_id)}
-                    disabled={unenrollMutation.isPending}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </Button>
+                  {isAdmin && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-destructive"
+                      onClick={() => unenrollMutation.mutate(e.group_id)}
+                      disabled={unenrollMutation.isPending}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
                 </div>
               ))}
             </div>
@@ -385,39 +398,38 @@ function CourseDetail() {
   )
 }
 
-// ── Enroll Students Dialog ──────────────────────────────────
+// ── Enroll Groups Dialog (Admin only) ─────────────────────────
 
-function EnrollStudentsDialog({
+function EnrollGroupsDialog({
   courseId,
-  enrolledIds,
+  enrolledGroupIds,
 }: {
   courseId: string
-  enrolledIds: string[]
+  enrolledGroupIds: string[]
 }) {
   const [open, setOpen] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
   const queryClient = useQueryClient()
   const { showSuccessToast, showErrorToast } = useCustomToast()
 
-  // Fetch student accounts (professors can access this endpoint)
-  const { data: usersData, isLoading } = useQuery({
-    queryKey: ["students"],
-    queryFn: () => apiFetch("/api/v1/users/students?limit=500"),
+  const { data: groupsData, isLoading } = useQuery({
+    queryKey: ["groups"],
+    queryFn: () => apiFetch("/api/v1/groups/"),
     enabled: open,
   })
 
-  const students = (usersData?.data || []).filter(
-    (u: any) => !enrolledIds.includes(u.id),
+  const groups = (groupsData?.data || []).filter(
+    (g: any) => !enrolledGroupIds.includes(g.id),
   )
 
   const enrollMutation = useMutation({
     mutationFn: () =>
       apiFetch(`/api/v1/courses/${courseId}/enrollments/`, {
         method: "POST",
-        body: JSON.stringify({ student_ids: selected }),
+        body: JSON.stringify({ group_ids: selected }),
       }),
     onSuccess: (data) => {
-      showSuccessToast(`${data.length} student(s) enrolled`)
+      showSuccessToast(`${data.length} group(s) enrolled`)
       setOpen(false)
       setSelected([])
       queryClient.invalidateQueries({ queryKey: ["enrollments", courseId] })
@@ -425,57 +437,55 @@ function EnrollStudentsDialog({
     onError: (err: Error) => showErrorToast(err.message),
   })
 
-  const toggle = (id: string) => {
+  const toggle = (id: string) =>
     setSelected((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
     )
-  }
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button size="sm" variant="outline">
-          <UserPlus className="mr-2 h-4 w-4" />
-          Enroll Students
+          <UsersRound className="mr-2 h-4 w-4" />
+          Enroll Groups
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Enroll Students</DialogTitle>
+          <DialogTitle>Enroll Groups</DialogTitle>
           <DialogDescription>
-            Select students to add to this course.
+            Select student groups to enroll in this course.
           </DialogDescription>
         </DialogHeader>
         <div className="py-4 max-h-80 overflow-y-auto">
           {isLoading ? (
             <p className="text-sm text-muted-foreground text-center py-4">
-              Loading students...
+              Loading groups...
             </p>
-          ) : students.length === 0 ? (
+          ) : groups.length === 0 ? (
             <p className="text-sm text-muted-foreground text-center py-4">
-              No unenrolled students found. Create student accounts in the Admin
-              panel first.
+              No unenrolled groups available. Create groups in the Groups page
+              first.
             </p>
           ) : (
             <div className="flex flex-col gap-2">
-              {students.map((s: any) => (
+              {groups.map((g: any) => (
                 <label
-                  key={s.id}
+                  key={g.id}
+                  htmlFor={`group-${g.id}`}
                   className="flex items-center gap-3 p-2 rounded-md hover:bg-muted cursor-pointer"
                 >
                   <Checkbox
-                    checked={selected.includes(s.id)}
-                    onCheckedChange={() => toggle(s.id)}
+                    id={`group-${g.id}`}
+                    checked={selected.includes(g.id)}
+                    onCheckedChange={() => toggle(g.id)}
                   />
                   <div className="flex flex-col">
-                    <span className="text-sm font-medium">
-                      {s.full_name || s.email}
+                    <span className="text-sm font-medium">{g.name}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {g.member_count} member
+                      {g.member_count !== 1 ? "s" : ""}
                     </span>
-                    {s.full_name && (
-                      <span className="text-xs text-muted-foreground">
-                        {s.email}
-                      </span>
-                    )}
                   </div>
                 </label>
               ))}
