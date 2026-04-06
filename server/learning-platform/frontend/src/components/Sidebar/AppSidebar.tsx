@@ -1,4 +1,11 @@
-import { BookOpen, ClipboardList, Container, Home, Users, UsersRound } from "lucide-react"
+import {
+  BookOpen,
+  ClipboardList,
+  Container,
+  Home,
+  Users,
+  UsersRound,
+} from "lucide-react"
 
 import { SidebarAppearance } from "@/components/Common/Appearance"
 import { Logo } from "@/components/Common/Logo"

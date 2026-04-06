@@ -660,6 +660,93 @@ export const MessageSchema = {
     title: 'Message'
 } as const;
 
+export const MossConfigUpdateSchema = {
+    properties: {
+        language: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Language'
+        },
+        ignore_limit: {
+            anyOf: [
+                {
+                    type: 'integer'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Ignore Limit'
+        },
+        num_matching: {
+            anyOf: [
+                {
+                    type: 'integer'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Num Matching'
+        },
+        directory_mode: {
+            anyOf: [
+                {
+                    type: 'boolean'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Directory Mode'
+        },
+        comment: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Comment'
+        },
+        experimental: {
+            anyOf: [
+                {
+                    type: 'boolean'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Experimental'
+        },
+        base_file_patterns: {
+            anyOf: [
+                {
+                    items: {
+                        type: 'string'
+                    },
+                    type: 'array'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Base File Patterns'
+        }
+    },
+    type: 'object',
+    title: 'MossConfigUpdate'
+} as const;
+
 export const NewPasswordSchema = {
     properties: {
         token: {
@@ -1155,6 +1242,17 @@ export const UserCreateSchema = {
             '$ref': '#/components/schemas/UserRole',
             default: 'student'
         },
+        moss_user_id: {
+            anyOf: [
+                {
+                    type: 'integer'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Moss User Id'
+        },
         password: {
             type: 'string',
             maxLength: 128,
@@ -1200,6 +1298,17 @@ export const UserPublicSchema = {
         role: {
             '$ref': '#/components/schemas/UserRole',
             default: 'student'
+        },
+        moss_user_id: {
+            anyOf: [
+                {
+                    type: 'integer'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Moss User Id'
         },
         id: {
             type: 'string',
@@ -1303,6 +1412,17 @@ export const UserUpdateSchema = {
             '$ref': '#/components/schemas/UserRole',
             default: 'student'
         },
+        moss_user_id: {
+            anyOf: [
+                {
+                    type: 'integer'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Moss User Id'
+        },
         password: {
             anyOf: [
                 {
@@ -1347,6 +1467,17 @@ export const UserUpdateMeSchema = {
                 }
             ],
             title: 'Email'
+        },
+        moss_user_id: {
+            anyOf: [
+                {
+                    type: 'integer'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Moss User Id'
         }
     },
     type: 'object',

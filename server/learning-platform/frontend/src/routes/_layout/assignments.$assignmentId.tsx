@@ -14,6 +14,7 @@ import {
 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { OpenAPI } from "@/client"
+import { MossSection } from "@/components/Assignments/MossSection"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -45,7 +46,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { MossSection } from "@/components/Assignments/MossSection"
 import useAuth from "@/hooks/useAuth"
 import useCustomToast from "@/hooks/useCustomToast"
 

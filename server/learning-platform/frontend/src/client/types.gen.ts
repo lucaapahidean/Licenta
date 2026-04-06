@@ -134,6 +134,16 @@ export type Message = {
     message: string;
 };
 
+export type MossConfigUpdate = {
+    language?: (string | null);
+    ignore_limit?: (number | null);
+    num_matching?: (number | null);
+    directory_mode?: (boolean | null);
+    comment?: (string | null);
+    experimental?: (boolean | null);
+    base_file_patterns?: (Array<(string)> | null);
+};
+
 export type NewPassword = {
     token: string;
     new_password: string;
@@ -494,6 +504,50 @@ export type LoginRecoverPasswordHtmlContentData = {
 };
 
 export type LoginRecoverPasswordHtmlContentResponse = (string);
+
+export type MossGetMossConfigData = {
+    assignmentId: string;
+};
+
+export type MossGetMossConfigResponse = (unknown);
+
+export type MossUpdateMossConfigData = {
+    assignmentId: string;
+    requestBody: MossConfigUpdate;
+};
+
+export type MossUpdateMossConfigResponse = (unknown);
+
+export type MossRunMossCheckData = {
+    assignmentId: string;
+};
+
+export type MossRunMossCheckResponse = (unknown);
+
+export type MossGetMossResultsData = {
+    assignmentId: string;
+};
+
+export type MossGetMossResultsResponse = (unknown);
+
+export type MossGetMossLogsData = {
+    assignmentId: string;
+    lines?: number;
+};
+
+export type MossGetMossLogsResponse = (unknown);
+
+export type MossGetCachedResultsData = {
+    assignmentId: string;
+};
+
+export type MossGetCachedResultsResponse = (unknown);
+
+export type MossListMossSnapshotsData = {
+    assignmentId: string;
+};
+
+export type MossListMossSnapshotsResponse = (unknown);
 
 export type NotificationsListNotificationsData = {
     limit?: number;

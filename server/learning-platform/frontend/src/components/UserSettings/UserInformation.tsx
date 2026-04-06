@@ -24,7 +24,7 @@ import { handleError } from "@/utils"
 const formSchema = z.object({
   full_name: z.string().max(30).optional(),
   email: z.email({ message: "Invalid email address" }),
-  moss_user_id: z.coerce.number().int().positive().optional(),
+  moss_user_id: z.number().int().positive().optional(),
 })
 
 type FormData = z.infer<typeof formSchema>
@@ -141,53 +141,55 @@ const UserInformation = () => {
             }
           />
 
-          <FormField
-            control={form.control}
-            name="moss_user_id"
-            render={({ field }) =>
-              editMode ? (
-                <FormItem>
-                  <FormLabel>MOSS User ID</FormLabel>
-                  <FormControl>
-                    <Input
-                      type="number"
-                      placeholder="e.g. 41852407"
-                      value={field.value ?? ""}
-                      onChange={(e) => {
-                        const val = e.target.value
-                        field.onChange(val === "" ? undefined : Number(val))
-                      }}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                  <p className="text-xs text-muted-foreground">
-                    Required for plagiarism detection. Register at{" "}
-                    <a
-                      href="http://theory.stanford.edu/~aiken/moss/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline"
+          {currentUser?.role !== "student" && (
+            <FormField
+              control={form.control}
+              name="moss_user_id"
+              render={({ field }) =>
+                editMode ? (
+                  <FormItem>
+                    <FormLabel>MOSS User ID</FormLabel>
+                    <FormControl>
+                      <Input
+                        type="number"
+                        placeholder="e.g. 41852407"
+                        value={field.value ?? ""}
+                        onChange={(e) => {
+                          const val = e.target.value
+                          field.onChange(val === "" ? undefined : Number(val))
+                        }}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                    <p className="text-xs text-muted-foreground">
+                      Required for plagiarism detection. Register at{" "}
+                      <a
+                        href="http://theory.stanford.edu/~aiken/moss/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline"
+                      >
+                        Stanford MOSS
+                      </a>{" "}
+                      to get your user ID.
+                    </p>
+                  </FormItem>
+                ) : (
+                  <FormItem>
+                    <FormLabel>MOSS User ID</FormLabel>
+                    <p
+                      className={cn(
+                        "py-2 truncate max-w-sm",
+                        !field.value && "text-muted-foreground",
+                      )}
                     >
-                      Stanford MOSS
-                    </a>{" "}
-                    to get your user ID.
-                  </p>
-                </FormItem>
-              ) : (
-                <FormItem>
-                  <FormLabel>MOSS User ID</FormLabel>
-                  <p
-                    className={cn(
-                      "py-2 truncate max-w-sm",
-                      !field.value && "text-muted-foreground",
-                    )}
-                  >
-                    {field.value || "Not configured"}
-                  </p>
-                </FormItem>
-              )
-            }
-          />
+                      {field.value || "Not configured"}
+                    </p>
+                  </FormItem>
+                )
+              }
+            />
+          )}
 
           <div className="flex gap-3">
             {editMode ? (

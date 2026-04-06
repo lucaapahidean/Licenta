@@ -469,9 +469,8 @@ def create_submission(
         (dest / "metadata.json").write_text(_json.dumps(meta, indent=2))
         logger.info(f"Stored MOSS snapshot for {submission_id}")
     except Exception as e:
-    
-    # Non-fatal — don't break the submission if snapshot storage fails
-    logger.warning(f"Failed to store MOSS snapshot: {e}")
+        # Non-fatal — don't break the submission if snapshot storage fails
+        logger.warning(f"Failed to store MOSS snapshot: {e}")
 
     # Generate submission ID
     submission_id = f"sub-{sanitize_name(user_id)}-{uuid.uuid4().hex[:8]}"

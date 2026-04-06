@@ -3,7 +3,7 @@
 import type { CancelablePromise } from './core/CancelablePromise';
 import { OpenAPI } from './core/OpenAPI';
 import { request as __request } from './core/request';
-import type { AssignmentsListAssignmentsData, AssignmentsListAssignmentsResponse, AssignmentsCreateAssignmentData, AssignmentsCreateAssignmentResponse, AssignmentsGetAssignmentData, AssignmentsGetAssignmentResponse, AssignmentsUpdateAssignmentData, AssignmentsUpdateAssignmentResponse, AssignmentsDeleteAssignmentData, AssignmentsDeleteAssignmentResponse, AssignmentsGetAssignmentGroupsData, AssignmentsGetAssignmentGroupsResponse, AssignmentsPublishAssignmentData, AssignmentsPublishAssignmentResponse, AssignmentsCloseAssignmentData, AssignmentsCloseAssignmentResponse, CoursesListCoursesData, CoursesListCoursesResponse, CoursesCreateCourseData, CoursesCreateCourseResponse, CoursesGetCourseData, CoursesGetCourseResponse, CoursesUpdateCourseData, CoursesUpdateCourseResponse, CoursesDeleteCourseData, CoursesDeleteCourseResponse, EnrollmentsListEnrollmentsData, EnrollmentsListEnrollmentsResponse, EnrollmentsEnrollGroupsData, EnrollmentsEnrollGroupsResponse, EnrollmentsUnenrollGroupData, EnrollmentsUnenrollGroupResponse, EvaluationsUploadEvaluationData, EvaluationsUploadEvaluationResponse, EvaluationsGetEvaluationInfoData, EvaluationsGetEvaluationInfoResponse, EvaluationsDeleteEvaluationData, EvaluationsDeleteEvaluationResponse, GroupsListGroupsData, GroupsListGroupsResponse, GroupsCreateGroupData, GroupsCreateGroupResponse, GroupsGetGroupData, GroupsGetGroupResponse, GroupsUpdateGroupData, GroupsUpdateGroupResponse, GroupsDeleteGroupData, GroupsDeleteGroupResponse, GroupsAddMembersData, GroupsAddMembersResponse, GroupsRemoveMemberData, GroupsRemoveMemberResponse, LoginLoginAccessTokenData, LoginLoginAccessTokenResponse, LoginTestTokenResponse, LoginRecoverPasswordData, LoginRecoverPasswordResponse, LoginResetPasswordData, LoginResetPasswordResponse, LoginRecoverPasswordHtmlContentData, LoginRecoverPasswordHtmlContentResponse, NotificationsListNotificationsData, NotificationsListNotificationsResponse, NotificationsMarkAsReadData, NotificationsMarkAsReadResponse, NotificationsMarkAllReadResponse, SubmissionsCreateSubmissionData, SubmissionsCreateSubmissionResponse, SubmissionsListSubmissionsData, SubmissionsListSubmissionsResponse, SubmissionsGetSubmissionData, SubmissionsGetSubmissionResponse, SubmissionsGetSubmissionStatusData, SubmissionsGetSubmissionStatusResponse, SubmissionsRefreshSubmissionData, SubmissionsRefreshSubmissionResponse, SubmissionsGetSubmissionLogsData, SubmissionsGetSubmissionLogsResponse, UsersReadUsersData, UsersReadUsersResponse, UsersCreateUserData, UsersCreateUserResponse, UsersListStudentsData, UsersListStudentsResponse, UsersReadUserMeResponse, UsersDeleteUserMeResponse, UsersUpdateUserMeData, UsersUpdateUserMeResponse, UsersUpdatePasswordMeData, UsersUpdatePasswordMeResponse, UsersRegisterUserData, UsersRegisterUserResponse, UsersReadUserByIdData, UsersReadUserByIdResponse, UsersUpdateUserData, UsersUpdateUserResponse, UsersDeleteUserData, UsersDeleteUserResponse, UtilsTestEmailData, UtilsTestEmailResponse, UtilsHealthCheckResponse, WorkspacesListImagesResponse, WorkspacesBuildImageData, WorkspacesBuildImageResponse, WorkspacesGetImageInfoData, WorkspacesGetImageInfoResponse, WorkspacesDeleteImageData, WorkspacesDeleteImageResponse, WorkspacesListBuildsResponse, WorkspacesGetBuildLogsData, WorkspacesGetBuildLogsResponse, WorkspacesListInstancesResponse, WorkspacesCreateInstanceData, WorkspacesCreateInstanceResponse, WorkspacesGetInstanceStatusData, WorkspacesGetInstanceStatusResponse, WorkspacesDeleteInstanceData, WorkspacesDeleteInstanceResponse, WorkspacesGetInstanceLogsData, WorkspacesGetInstanceLogsResponse, WorkspacesDeleteSharedStorageData, WorkspacesDeleteSharedStorageResponse, WorkspacesVscodeManagerHealthResponse } from './types.gen';
+import type { AssignmentsListAssignmentsData, AssignmentsListAssignmentsResponse, AssignmentsCreateAssignmentData, AssignmentsCreateAssignmentResponse, AssignmentsGetAssignmentData, AssignmentsGetAssignmentResponse, AssignmentsUpdateAssignmentData, AssignmentsUpdateAssignmentResponse, AssignmentsDeleteAssignmentData, AssignmentsDeleteAssignmentResponse, AssignmentsGetAssignmentGroupsData, AssignmentsGetAssignmentGroupsResponse, AssignmentsPublishAssignmentData, AssignmentsPublishAssignmentResponse, AssignmentsCloseAssignmentData, AssignmentsCloseAssignmentResponse, CoursesListCoursesData, CoursesListCoursesResponse, CoursesCreateCourseData, CoursesCreateCourseResponse, CoursesGetCourseData, CoursesGetCourseResponse, CoursesUpdateCourseData, CoursesUpdateCourseResponse, CoursesDeleteCourseData, CoursesDeleteCourseResponse, EnrollmentsListEnrollmentsData, EnrollmentsListEnrollmentsResponse, EnrollmentsEnrollGroupsData, EnrollmentsEnrollGroupsResponse, EnrollmentsUnenrollGroupData, EnrollmentsUnenrollGroupResponse, EvaluationsUploadEvaluationData, EvaluationsUploadEvaluationResponse, EvaluationsGetEvaluationInfoData, EvaluationsGetEvaluationInfoResponse, EvaluationsDeleteEvaluationData, EvaluationsDeleteEvaluationResponse, GroupsListGroupsData, GroupsListGroupsResponse, GroupsCreateGroupData, GroupsCreateGroupResponse, GroupsGetGroupData, GroupsGetGroupResponse, GroupsUpdateGroupData, GroupsUpdateGroupResponse, GroupsDeleteGroupData, GroupsDeleteGroupResponse, GroupsAddMembersData, GroupsAddMembersResponse, GroupsRemoveMemberData, GroupsRemoveMemberResponse, LoginLoginAccessTokenData, LoginLoginAccessTokenResponse, LoginTestTokenResponse, LoginRecoverPasswordData, LoginRecoverPasswordResponse, LoginResetPasswordData, LoginResetPasswordResponse, LoginRecoverPasswordHtmlContentData, LoginRecoverPasswordHtmlContentResponse, MossGetMossConfigData, MossGetMossConfigResponse, MossUpdateMossConfigData, MossUpdateMossConfigResponse, MossRunMossCheckData, MossRunMossCheckResponse, MossGetMossResultsData, MossGetMossResultsResponse, MossGetMossLogsData, MossGetMossLogsResponse, MossGetCachedResultsData, MossGetCachedResultsResponse, MossListMossSnapshotsData, MossListMossSnapshotsResponse, NotificationsListNotificationsData, NotificationsListNotificationsResponse, NotificationsMarkAsReadData, NotificationsMarkAsReadResponse, NotificationsMarkAllReadResponse, SubmissionsCreateSubmissionData, SubmissionsCreateSubmissionResponse, SubmissionsListSubmissionsData, SubmissionsListSubmissionsResponse, SubmissionsGetSubmissionData, SubmissionsGetSubmissionResponse, SubmissionsGetSubmissionStatusData, SubmissionsGetSubmissionStatusResponse, SubmissionsRefreshSubmissionData, SubmissionsRefreshSubmissionResponse, SubmissionsGetSubmissionLogsData, SubmissionsGetSubmissionLogsResponse, UsersReadUsersData, UsersReadUsersResponse, UsersCreateUserData, UsersCreateUserResponse, UsersListStudentsData, UsersListStudentsResponse, UsersReadUserMeResponse, UsersDeleteUserMeResponse, UsersUpdateUserMeData, UsersUpdateUserMeResponse, UsersUpdatePasswordMeData, UsersUpdatePasswordMeResponse, UsersRegisterUserData, UsersRegisterUserResponse, UsersReadUserByIdData, UsersReadUserByIdResponse, UsersUpdateUserData, UsersUpdateUserResponse, UsersDeleteUserData, UsersDeleteUserResponse, UtilsTestEmailData, UtilsTestEmailResponse, UtilsHealthCheckResponse, WorkspacesListImagesResponse, WorkspacesBuildImageData, WorkspacesBuildImageResponse, WorkspacesGetImageInfoData, WorkspacesGetImageInfoResponse, WorkspacesDeleteImageData, WorkspacesDeleteImageResponse, WorkspacesListBuildsResponse, WorkspacesGetBuildLogsData, WorkspacesGetBuildLogsResponse, WorkspacesListInstancesResponse, WorkspacesCreateInstanceData, WorkspacesCreateInstanceResponse, WorkspacesGetInstanceStatusData, WorkspacesGetInstanceStatusResponse, WorkspacesDeleteInstanceData, WorkspacesDeleteInstanceResponse, WorkspacesGetInstanceLogsData, WorkspacesGetInstanceLogsResponse, WorkspacesDeleteSharedStorageData, WorkspacesDeleteSharedStorageResponse, WorkspacesVscodeManagerHealthResponse } from './types.gen';
 
 export class AssignmentsService {
     /**
@@ -674,6 +674,167 @@ export class LoginService {
             url: '/api/v1/password-recovery-html-content/{email}',
             path: {
                 email: data.email
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+}
+
+export class MossService {
+    /**
+     * Get Moss Config
+     * Get MOSS configuration for an assignment.
+     * @param data The data for the request.
+     * @param data.assignmentId
+     * @returns unknown Successful Response
+     * @throws ApiError
+     */
+    public static getMossConfig(data: MossGetMossConfigData): CancelablePromise<MossGetMossConfigResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/assignments/{assignment_id}/moss/config',
+            path: {
+                assignment_id: data.assignmentId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Update Moss Config
+     * Update MOSS configuration for an assignment.
+     * @param data The data for the request.
+     * @param data.assignmentId
+     * @param data.requestBody
+     * @returns unknown Successful Response
+     * @throws ApiError
+     */
+    public static updateMossConfig(data: MossUpdateMossConfigData): CancelablePromise<MossUpdateMossConfigResponse> {
+        return __request(OpenAPI, {
+            method: 'PATCH',
+            url: '/api/v1/assignments/{assignment_id}/moss/config',
+            path: {
+                assignment_id: data.assignmentId
+            },
+            body: data.requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Run Moss Check
+     * Trigger a MOSS plagiarism check for this assignment.
+     *
+     * Requires:
+     * - Professor has a MOSS user ID configured in their profile
+     * - Assignment has at least 2 stored submission snapshots
+     * - Assignment has a workspace image configured
+     * @param data The data for the request.
+     * @param data.assignmentId
+     * @returns unknown Successful Response
+     * @throws ApiError
+     */
+    public static runMossCheck(data: MossRunMossCheckData): CancelablePromise<MossRunMossCheckResponse> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/assignments/{assignment_id}/moss/run',
+            path: {
+                assignment_id: data.assignmentId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Get Moss Results
+     * Get the latest MOSS check results for this assignment.
+     * @param data The data for the request.
+     * @param data.assignmentId
+     * @returns unknown Successful Response
+     * @throws ApiError
+     */
+    public static getMossResults(data: MossGetMossResultsData): CancelablePromise<MossGetMossResultsResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/assignments/{assignment_id}/moss/results',
+            path: {
+                assignment_id: data.assignmentId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Get Moss Logs
+     * Get raw logs from the MOSS check job.
+     * @param data The data for the request.
+     * @param data.assignmentId
+     * @param data.lines
+     * @returns unknown Successful Response
+     * @throws ApiError
+     */
+    public static getMossLogs(data: MossGetMossLogsData): CancelablePromise<MossGetMossLogsResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/assignments/{assignment_id}/moss/logs',
+            path: {
+                assignment_id: data.assignmentId
+            },
+            query: {
+                lines: data.lines
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Get Cached Results
+     * Get cached MOSS results from the database (no vscode-manager call).
+     * @param data The data for the request.
+     * @param data.assignmentId
+     * @returns unknown Successful Response
+     * @throws ApiError
+     */
+    public static getCachedResults(data: MossGetCachedResultsData): CancelablePromise<MossGetCachedResultsResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/assignments/{assignment_id}/moss/cached',
+            path: {
+                assignment_id: data.assignmentId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * List Moss Snapshots
+     * List stored submission snapshots available for MOSS analysis.
+     * @param data The data for the request.
+     * @param data.assignmentId
+     * @returns unknown Successful Response
+     * @throws ApiError
+     */
+    public static listMossSnapshots(data: MossListMossSnapshotsData): CancelablePromise<MossListMossSnapshotsResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/assignments/{assignment_id}/moss/snapshots',
+            path: {
+                assignment_id: data.assignmentId
             },
             errors: {
                 422: 'Validation Error'

@@ -100,11 +100,7 @@ const MOSS_LANGUAGES = [
 
 // ── Main MOSS Section Component ─────────────────────────────
 
-export function MossSection({
-  assignmentId,
-}: {
-  assignmentId: string
-}) {
+export function MossSection({ assignmentId }: { assignmentId: string }) {
   const qc = useQueryClient()
   const { showSuccessToast, showErrorToast } = useCustomToast()
   const [configOpen, setConfigOpen] = useState(false)
@@ -112,8 +108,7 @@ export function MossSection({
 
   const { data: mossConfig } = useQuery({
     queryKey: ["moss-config", assignmentId],
-    queryFn: () =>
-      apiJson(`/api/v1/assignments/${assignmentId}/moss/config`),
+    queryFn: () => apiJson(`/api/v1/assignments/${assignmentId}/moss/config`),
   })
 
   const { data: mossResults } = useQuery({
@@ -140,8 +135,7 @@ export function MossSection({
 
   const { data: logsData } = useQuery({
     queryKey: ["moss-logs", assignmentId],
-    queryFn: () =>
-      apiJson(`/api/v1/assignments/${assignmentId}/moss/logs`),
+    queryFn: () => apiJson(`/api/v1/assignments/${assignmentId}/moss/logs`),
     enabled: showLogs && !!mossResults,
     refetchInterval: mossResults?.status === "Running" ? 5000 : false,
   })
@@ -284,9 +278,7 @@ export function MossSection({
                       <TableRow
                         key={i}
                         className={
-                          highSimilarity
-                            ? "bg-red-50 dark:bg-red-950/20"
-                            : ""
+                          highSimilarity ? "bg-red-50 dark:bg-red-950/20" : ""
                         }
                       >
                         <TableCell className="font-mono text-xs">
@@ -366,8 +358,7 @@ export function MossSection({
 }
 
 function SimilarityBadge({ percent }: { percent: number }) {
-  let variant: "default" | "secondary" | "destructive" | "outline" =
-    "secondary"
+  let variant: "default" | "secondary" | "destructive" | "outline" = "secondary"
   if (percent >= 70) variant = "destructive"
   else if (percent >= 40) variant = "default"
 
@@ -396,9 +387,7 @@ function MossConfigDialog({
   const [language, setLanguage] = useState(cfg.language || "c")
   const [ignoreLimit, setIgnoreLimit] = useState(cfg.ignore_limit ?? 10)
   const [numMatching, setNumMatching] = useState(cfg.num_matching ?? 250)
-  const [directoryMode, setDirectoryMode] = useState(
-    cfg.directory_mode ?? true,
-  )
+  const [directoryMode, setDirectoryMode] = useState(cfg.directory_mode ?? true)
   const [comment, setComment] = useState(cfg.comment || "")
   const [experimental, setExperimental] = useState(cfg.experimental ?? false)
   const [basePatterns, setBasePatterns] = useState(
@@ -407,28 +396,25 @@ function MossConfigDialog({
 
   const saveMutation = useMutation({
     mutationFn: () =>
-      fetch(
-        `${OpenAPI.BASE}/api/v1/assignments/${assignmentId}/moss/config`,
-        {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${localStorage.getItem("access_token")}`,
-          },
-          body: JSON.stringify({
-            language,
-            ignore_limit: ignoreLimit,
-            num_matching: numMatching,
-            directory_mode: directoryMode,
-            comment,
-            experimental,
-            base_file_patterns: basePatterns
-              .split(",")
-              .map((s: string) => s.trim())
-              .filter(Boolean),
-          }),
+      fetch(`${OpenAPI.BASE}/api/v1/assignments/${assignmentId}/moss/config`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${localStorage.getItem("access_token")}`,
         },
-      ).then(async (r) => {
+        body: JSON.stringify({
+          language,
+          ignore_limit: ignoreLimit,
+          num_matching: numMatching,
+          directory_mode: directoryMode,
+          comment,
+          experimental,
+          base_file_patterns: basePatterns
+            .split(",")
+            .map((s: string) => s.trim())
+            .filter(Boolean),
+        }),
+      }).then(async (r) => {
         if (!r.ok) {
           const b = await r.json().catch(() => ({}))
           throw new Error(b.detail || "Save failed")
