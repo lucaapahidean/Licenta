@@ -2,10 +2,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
 import {
   CheckCircle,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   Loader2,
   Pencil,
   Play,
+  Search,
   Send,
   Square,
   Upload,
@@ -37,6 +40,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { LoadingButton } from "@/components/ui/loading-button"
+
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   Table,
@@ -94,11 +98,35 @@ function AssignmentDetail() {
     queryFn: () => apiJson(`/api/v1/assignments/${assignmentId}`),
   })
 
+  // Student submissions (uses normal endpoint which sanitizes reports)
   const { data: submissions } = useQuery({
     queryKey: ["submissions", assignmentId],
     queryFn: () =>
       apiJson(`/api/v1/submissions/?assignment_id=${assignmentId}`),
     refetchInterval: 10000,
+    enabled: isStudent,
+  })
+
+  // Professor submissions filter state
+  const [studentFilter, setStudentFilter] = useState("")
+  const [debouncedFilter, setDebouncedFilter] = useState("")
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedFilter(studentFilter), 300)
+    return () => clearTimeout(timer)
+  }, [studentFilter])
+
+  // Professor submissions (uses detailed endpoint with student info)
+  const { data: profSubmissions } = useQuery({
+    queryKey: ["submissions-detailed", assignmentId, debouncedFilter],
+    queryFn: () => {
+      const params = new URLSearchParams()
+      params.set("assignment_id", assignmentId)
+      if (debouncedFilter) params.set("student_name", debouncedFilter)
+      return apiJson(`/api/v1/submissions/detailed/?${params.toString()}`)
+    },
+    refetchInterval: 10000,
+    enabled: isProfessor,
   })
 
   const { data: instances } = useQuery({
@@ -249,9 +277,41 @@ function AssignmentDetail() {
   const refreshMutation = useMutation({
     mutationFn: (subId: string) =>
       apiJson(`/api/v1/submissions/${subId}/refresh`, { method: "POST" }),
-    onSuccess: () =>
-      qc.invalidateQueries({ queryKey: ["submissions", assignmentId] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["submissions", assignmentId] })
+      qc.invalidateQueries({
+        queryKey: ["submissions-detailed", assignmentId],
+      })
+    },
   })
+
+  // ── Expanded submission detail state ──────────────────────
+  const [expandedSubId, setExpandedSubId] = useState<string | null>(null)
+  const [expandedReport, setExpandedReport] = useState<any>(null)
+  const [loadingReport, setLoadingReport] = useState(false)
+
+  const toggleExpand = async (subId: string, inlineReport?: any) => {
+    if (expandedSubId === subId) {
+      setExpandedSubId(null)
+      setExpandedReport(null)
+      return
+    }
+    setExpandedSubId(subId)
+    if (inlineReport) {
+      setExpandedReport(inlineReport)
+      return
+    }
+    // Fetch from API
+    setLoadingReport(true)
+    try {
+      const detail = await apiJson(`/api/v1/submissions/${subId}`)
+      setExpandedReport(detail.report)
+    } catch {
+      setExpandedReport(null)
+    } finally {
+      setLoadingReport(false)
+    }
+  }
 
   // ── Publish dialog state ──────────────────────────────────
   const [publishOpen, setPublishOpen] = useState(false)
@@ -278,6 +338,12 @@ function AssignmentDetail() {
   const pointsText = assignment.evaluation_uploaded
     ? `${assignment.max_points} points`
     : null
+
+  // Choose which submissions list to render
+  const displaySubmissions = isProfessor ? profSubmissions : submissions?.data
+  const displayCount = isProfessor
+    ? (profSubmissions?.length ?? 0)
+    : (submissions?.count ?? 0)
 
   // ── Render ────────────────────────────────────────────────
 
@@ -491,13 +557,28 @@ function AssignmentDetail() {
         )}
 
       {/* Submissions Table */}
-      {submissions?.data && submissions.data.length > 0 && (
+      {displayCount > 0 && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-lg">
-              {isProfessor ? "All Submissions" : "Your Submissions"}
-            </CardTitle>
-            <CardDescription>{submissions.count} submission(s)</CardDescription>
+            <div className="flex items-center justify-between">
+              <div>
+                <CardTitle className="text-lg">
+                  {isProfessor ? "All Submissions" : "Your Submissions"}
+                </CardTitle>
+                <CardDescription>{displayCount} submission(s)</CardDescription>
+              </div>
+              {isProfessor && (
+                <div className="relative w-64">
+                  <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    placeholder="Filter by student name..."
+                    value={studentFilter}
+                    onChange={(e) => setStudentFilter(e.target.value)}
+                    className="pl-8"
+                  />
+                </div>
+              )}
+            </div>
           </CardHeader>
           <CardContent>
             <Table>
@@ -513,55 +594,476 @@ function AssignmentDetail() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {submissions.data.map((sub: any) => (
-                  <TableRow key={sub.id}>
-                    <TableCell className="font-mono text-xs">
-                      {sub.vm_submission_id}
-                    </TableCell>
-                    {isProfessor && (
-                      <TableCell className="font-mono text-xs">
-                        {sub.student_id?.slice(0, 8)}
-                      </TableCell>
-                    )}
-                    <TableCell>
-                      <StatusBadge status={sub.status} />
-                    </TableCell>
-                    <TableCell>
-                      {sub.status === "completed" && sub.earned_points != null
-                        ? `${sub.earned_points}/${sub.total_points} (${sub.percentage}%)`
-                        : "—"}
-                    </TableCell>
-                    <TableCell className="text-sm text-muted-foreground">
-                      {new Date(sub.submitted_at).toLocaleString()}
-                    </TableCell>
-                    <TableCell>
-                      {sub.is_late && (
-                        <Badge variant="destructive" className="text-xs">
-                          Late
-                        </Badge>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      {(sub.status === "pending" ||
-                        sub.status === "running") && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => refreshMutation.mutate(sub.id)}
-                          disabled={refreshMutation.isPending}
-                        >
-                          <Loader2
-                            className={`h-3 w-3 ${refreshMutation.isPending ? "animate-spin" : ""}`}
-                          />
-                        </Button>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {(displaySubmissions ?? []).map((sub: any) => {
+                  const subId = sub.id
+                  const isExpanded = expandedSubId === subId
+
+                  return (
+                    <SubmissionRowGroup
+                      key={subId}
+                      sub={sub}
+                      isProfessor={isProfessor}
+                      isExpanded={isExpanded}
+                      expandedReport={isExpanded ? expandedReport : null}
+                      loadingReport={isExpanded && loadingReport}
+                      onToggle={() => toggleExpand(subId, sub.report)}
+                      onRefresh={() => refreshMutation.mutate(subId)}
+                      refreshPending={refreshMutation.isPending}
+                    />
+                  )
+                })}
               </TableBody>
             </Table>
           </CardContent>
         </Card>
+      )}
+    </div>
+  )
+}
+
+// ── Submission Row + Expandable Report ────────────────────────
+
+function SubmissionRowGroup({
+  sub,
+  isProfessor,
+  isExpanded,
+  expandedReport,
+  loadingReport,
+  onToggle,
+  onRefresh,
+  refreshPending,
+}: {
+  sub: any
+  isProfessor: boolean
+  isExpanded: boolean
+  expandedReport: any
+  loadingReport: boolean
+  onToggle: () => void
+  onRefresh: () => void
+  refreshPending: boolean
+}) {
+  const colSpan = isProfessor ? 7 : 6
+  const canExpand = sub.status === "completed" || sub.status === "failed"
+
+  return (
+    <>
+      <TableRow
+        className={canExpand ? "cursor-pointer" : ""}
+        onClick={canExpand ? onToggle : undefined}
+        onKeyDown={
+          canExpand
+            ? (e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault()
+                  onToggle()
+                }
+              }
+            : undefined
+        }
+        tabIndex={canExpand ? 0 : undefined}
+        role={canExpand ? "button" : undefined}
+      >
+        <TableCell className="font-mono text-xs">
+          {sub.vm_submission_id}
+        </TableCell>
+        {isProfessor && (
+          <TableCell>
+            <div className="flex flex-col">
+              <span className="text-sm font-medium">
+                {sub.student_name || "—"}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {sub.student_email || sub.student_id?.slice(0, 8)}
+              </span>
+            </div>
+          </TableCell>
+        )}
+        <TableCell>
+          <StatusBadge status={sub.status} />
+        </TableCell>
+        <TableCell>
+          {sub.status === "completed" && sub.earned_points != null
+            ? `${sub.earned_points}/${sub.total_points} (${sub.percentage}%)`
+            : "—"}
+        </TableCell>
+        <TableCell className="text-sm text-muted-foreground">
+          {new Date(sub.submitted_at).toLocaleString()}
+        </TableCell>
+        <TableCell>
+          {sub.is_late && (
+            <Badge variant="destructive" className="text-xs">
+              Late
+            </Badge>
+          )}
+        </TableCell>
+        <TableCell>
+          <div className="flex items-center gap-1">
+            {(sub.status === "pending" || sub.status === "running") && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onRefresh()
+                }}
+                disabled={refreshPending}
+              >
+                <Loader2
+                  className={`h-3 w-3 ${refreshPending ? "animate-spin" : ""}`}
+                />
+              </Button>
+            )}
+            {canExpand && (
+              <Button variant="ghost" size="sm" onClick={onToggle}>
+                {isExpanded ? (
+                  <ChevronUp className="h-3 w-3" />
+                ) : (
+                  <ChevronDown className="h-3 w-3" />
+                )}
+              </Button>
+            )}
+          </div>
+        </TableCell>
+      </TableRow>
+
+      {isExpanded && (
+        <TableRow className="hover:bg-transparent">
+          <TableCell colSpan={colSpan} className="p-0">
+            <div className="border-t bg-muted/30 px-4 py-4">
+              {loadingReport ? (
+                <div className="flex items-center gap-2 text-sm text-muted-foreground py-4 justify-center">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Loading report...
+                </div>
+              ) : expandedReport ? (
+                <ReportDetails
+                  report={expandedReport}
+                  isProfessor={isProfessor}
+                />
+              ) : (
+                <p className="text-sm text-muted-foreground text-center py-4">
+                  No detailed report available.
+                </p>
+              )}
+            </div>
+          </TableCell>
+        </TableRow>
+      )}
+    </>
+  )
+}
+
+// ── Report Details Component ──────────────────────────────────
+
+function ReportDetails({
+  report,
+  isProfessor,
+}: {
+  report: any
+  isProfessor: boolean
+}) {
+  if (!report || !report.stages) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Report data not available.
+      </p>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      {/* Summary bar */}
+      <div className="flex items-center gap-4 text-sm">
+        <span className="font-medium">
+          Score: {report.earned_points}/{report.total_points} (
+          {report.percentage}%)
+        </span>
+        {report.aborted && (
+          <Badge variant="destructive" className="text-xs">
+            Pipeline Aborted
+          </Badge>
+        )}
+      </div>
+
+      {/* Stage results */}
+      {report.stages.map((stage: any, i: number) => (
+        <StageResult key={i} stage={stage} isProfessor={isProfessor} />
+      ))}
+    </div>
+  )
+}
+
+function StageResult({
+  stage,
+  isProfessor,
+}: {
+  stage: any
+  isProfessor: boolean
+}) {
+  const [open, setOpen] = useState(
+    // Auto-open failed stages
+    !stage.result?.passed && !stage.skipped,
+  )
+  const result = stage.result || {}
+  const passed = result.passed
+  const skipped = stage.skipped
+
+  return (
+    <div className="rounded-lg border">
+      <button
+        type="button"
+        className="flex items-center justify-between w-full px-4 py-3 text-left hover:bg-muted/50 transition-colors"
+        onClick={() => setOpen(!open)}
+      >
+        <div className="flex items-center gap-3">
+          {skipped ? (
+            <span className="h-4 w-4 text-muted-foreground">—</span>
+          ) : passed ? (
+            <CheckCircle className="h-4 w-4 text-green-500" />
+          ) : (
+            <XCircle className="h-4 w-4 text-destructive" />
+          )}
+          <span className="text-sm font-medium">{stage.name}</span>
+          <Badge variant="outline" className="text-xs">
+            {stage.type}
+          </Badge>
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="text-sm text-muted-foreground">
+            {stage.points_earned}/{stage.points_possible} pts
+          </span>
+          {open ? (
+            <ChevronUp className="h-3 w-3" />
+          ) : (
+            <ChevronDown className="h-3 w-3" />
+          )}
+        </div>
+      </button>
+
+      {open && (
+        <div className="border-t px-4 py-3">
+          {skipped && (
+            <p className="text-sm text-muted-foreground">
+              {result.error || "Skipped"}
+            </p>
+          )}
+
+          {!skipped && stage.type === "test-suite" && result.test_results && (
+            <TestSuiteDetails result={result} isProfessor={isProfessor} />
+          )}
+
+          {!skipped && stage.type === "build" && (
+            <BuildDetails result={result} isProfessor={isProfessor} />
+          )}
+
+          {!skipped && stage.type === "lint" && <LintDetails result={result} />}
+
+          {!skipped && stage.type === "custom" && (
+            <CustomDetails result={result} isProfessor={isProfessor} />
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── Test Suite Details ────────────────────────────────────────
+
+function TestSuiteDetails({
+  result,
+  isProfessor,
+}: {
+  result: any
+  isProfessor: boolean
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-sm text-muted-foreground">
+        {result.tests_passed}/{result.tests_total} tests passed
+      </p>
+      <div className="flex flex-col gap-1">
+        {result.test_results.map((t: any, i: number) => (
+          <TestCaseRow key={i} test={t} isProfessor={isProfessor} />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function TestCaseRow({
+  test,
+  isProfessor,
+}: {
+  test: any
+  isProfessor: boolean
+}) {
+  const [detailOpen, setDetailOpen] = useState(false)
+  const hasProfessorDetails =
+    isProfessor &&
+    !test.passed &&
+    (test.expected_preview || test.actual_preview || test.diff)
+
+  const headerContent = (
+    <>
+      <div className="flex items-center gap-2">
+        {test.passed ? (
+          <CheckCircle className="h-3.5 w-3.5 text-green-500 shrink-0" />
+        ) : (
+          <XCircle className="h-3.5 w-3.5 text-destructive shrink-0" />
+        )}
+        <span className="text-sm font-mono">{test.test}</span>
+      </div>
+      <div className="flex items-center gap-2">
+        {test.execution_time != null && (
+          <span className="text-xs text-muted-foreground">
+            {test.execution_time}s
+          </span>
+        )}
+        {!test.passed && test.error && !hasProfessorDetails && (
+          <span className="text-xs text-destructive max-w-xs truncate">
+            {test.error}
+          </span>
+        )}
+        {hasProfessorDetails && (
+          <span className="text-xs text-muted-foreground">
+            {detailOpen ? (
+              <ChevronUp className="h-3 w-3" />
+            ) : (
+              <ChevronDown className="h-3 w-3" />
+            )}
+          </span>
+        )}
+      </div>
+    </>
+  )
+
+  return (
+    <div className="rounded border">
+      {hasProfessorDetails ? (
+        <button
+          type="button"
+          className="flex items-center justify-between px-3 py-2 w-full text-left cursor-pointer hover:bg-muted/50"
+          onClick={() => setDetailOpen(!detailOpen)}
+        >
+          {headerContent}
+        </button>
+      ) : (
+        <div className="flex items-center justify-between px-3 py-2">
+          {headerContent}
+        </div>
+      )}
+
+      {/* Professor: detailed expected vs actual */}
+      {hasProfessorDetails && detailOpen && (
+        <div className="border-t px-3 py-3 bg-muted/20">
+          {test.error && (
+            <p className="text-xs text-destructive mb-2">{test.error}</p>
+          )}
+          <div className="grid gap-3 md:grid-cols-2">
+            {test.expected_preview && (
+              <div>
+                <p className="text-xs font-medium text-muted-foreground mb-1">
+                  Expected Output
+                </p>
+                <pre className="text-xs font-mono bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-900 rounded p-2 whitespace-pre-wrap break-all max-h-40 overflow-y-auto">
+                  {test.expected_preview}
+                </pre>
+              </div>
+            )}
+            {test.actual_preview && (
+              <div>
+                <p className="text-xs font-medium text-muted-foreground mb-1">
+                  Actual Output
+                </p>
+                <pre className="text-xs font-mono bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 rounded p-2 whitespace-pre-wrap break-all max-h-40 overflow-y-auto">
+                  {test.actual_preview}
+                </pre>
+              </div>
+            )}
+          </div>
+          {test.diff && (
+            <div className="mt-3">
+              <p className="text-xs font-medium text-muted-foreground mb-1">
+                Diff
+              </p>
+              <pre className="text-xs font-mono bg-muted/50 border rounded p-2 whitespace-pre-wrap break-all max-h-40 overflow-y-auto">
+                {test.diff}
+              </pre>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── Build / Lint / Custom Details ─────────────────────────────
+
+function BuildDetails({
+  result,
+  isProfessor,
+}: {
+  result: any
+  isProfessor: boolean
+}) {
+  if (result.passed) {
+    return <p className="text-sm text-green-600">Compilation successful.</p>
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-sm text-destructive">Compilation failed.</p>
+      {isProfessor && result.stderr && (
+        <pre className="text-xs font-mono bg-muted/50 border rounded p-2 whitespace-pre-wrap break-all max-h-48 overflow-y-auto">
+          {result.stderr}
+        </pre>
+      )}
+      {!isProfessor && (
+        <p className="text-xs text-muted-foreground">
+          Check your code for syntax errors and try again.
+        </p>
+      )}
+    </div>
+  )
+}
+
+function LintDetails({ result }: { result: any }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <p
+        className={`text-sm ${result.passed ? "text-green-600" : "text-destructive"}`}
+      >
+        {result.passed ? "Style check passed." : "Style check failed."}
+      </p>
+      {result.output && (
+        <pre className="text-xs font-mono bg-muted/50 border rounded p-2 whitespace-pre-wrap break-all max-h-40 overflow-y-auto">
+          {result.output}
+        </pre>
+      )}
+    </div>
+  )
+}
+
+function CustomDetails({
+  result,
+  isProfessor,
+}: {
+  result: any
+  isProfessor: boolean
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <p
+        className={`text-sm ${result.passed ? "text-green-600" : "text-destructive"}`}
+      >
+        {result.passed ? "Check passed." : "Check failed."}
+      </p>
+      {result.output && (
+        <pre className="text-xs font-mono bg-muted/50 border rounded p-2 whitespace-pre-wrap break-all max-h-40 overflow-y-auto">
+          {result.output}
+        </pre>
+      )}
+      {isProfessor && result.error && (
+        <p className="text-xs text-destructive">{result.error}</p>
       )}
     </div>
   )
@@ -584,7 +1086,6 @@ function PublishDialog({
   const qc = useQueryClient()
   const { showSuccessToast, showErrorToast } = useCustomToast()
 
-  // Fetch enrolled groups for this course
   const { data: enrollments, isLoading } = useQuery({
     queryKey: ["enrollments", courseId],
     queryFn: () => apiJson(`/api/v1/courses/${courseId}/enrollments/`),

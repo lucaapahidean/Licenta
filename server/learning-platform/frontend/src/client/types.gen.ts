@@ -606,6 +606,17 @@ export type SubmissionsGetSubmissionLogsData = {
 
 export type SubmissionsGetSubmissionLogsResponse = (unknown);
 
+export type SubmissionsListSubmissionsDetailedData = {
+    assignmentId?: (string | null);
+    limit?: number;
+    skip?: number;
+    studentName?: (string | null);
+};
+
+export type SubmissionsListSubmissionsDetailedResponse = (Array<{
+    [key: string]: unknown;
+}>);
+
 export type UsersReadUsersData = {
     limit?: number;
     skip?: number;

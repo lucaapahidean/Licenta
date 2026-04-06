@@ -28,6 +28,7 @@ from app.models import (
     SubmissionPublic,
     SubmissionsPublic,
     SubmissionStatus,
+    User,
     UserRole,
 )
 from app.services import vscode_manager
@@ -91,6 +92,70 @@ def _check_submission_access(session, current_user, sub: Submission) -> None:
             c = session.get(Course, a.course_id)
             if c and c.professor_id != current_user.id:
                 raise HTTPException(status_code=403, detail="Not your course")
+
+
+def _sanitize_report_for_student(report: dict | None) -> dict | None:
+    """Strip sensitive details from evaluation reports for students.
+
+    Students see:
+    - test-suite: which tests passed/failed by name, but NOT expected/actual
+      output, diff, or error messages that reveal test data.
+    - lint: pass/fail only, NOT the output (which reveals exact line numbers).
+    - custom: pass/fail only, NOT the output (which may reveal tool details).
+    - build: pass/fail only, NOT compiler stderr (which is fine to hide).
+    """
+    if report is None:
+        return None
+
+    sanitized = {**report}
+    if "stages" not in sanitized:
+        return sanitized
+
+    clean_stages = []
+    for stage in sanitized["stages"]:
+        stage_copy = {**stage}
+        result = stage_copy.get("result")
+        if not result:
+            clean_stages.append(stage_copy)
+            continue
+
+        stage_type = stage_copy.get("type")
+
+        if stage_type == "test-suite":
+            result_copy = {**result}
+            if "test_results" in result_copy:
+                clean_tests = []
+                for t in result_copy["test_results"]:
+                    clean_t = {
+                        "test": t.get("test"),
+                        "passed": t.get("passed"),
+                        "execution_time": t.get("execution_time"),
+                    }
+                    # Only include non-revealing errors (e.g. "Time limit exceeded")
+                    if not t.get("passed") and t.get("error"):
+                        clean_t["error"] = t["error"]
+                    clean_tests.append(clean_t)
+                result_copy["test_results"] = clean_tests
+            stage_copy["result"] = result_copy
+
+        elif stage_type in ("lint", "custom"):
+            # Strip output — only keep pass/fail
+            stage_copy["result"] = {
+                "passed": result.get("passed"),
+                "execution_time": result.get("execution_time"),
+            }
+
+        elif stage_type == "build":
+            # Strip compiler stderr — keep pass/fail
+            stage_copy["result"] = {
+                "passed": result.get("passed"),
+                "execution_time": result.get("execution_time"),
+            }
+
+        clean_stages.append(stage_copy)
+
+    sanitized["stages"] = clean_stages
+    return sanitized
 
 
 async def _sync_submission_status(session, sub: Submission) -> Submission:
@@ -253,6 +318,13 @@ async def get_submission(
     _check_submission_access(session, current_user, sub)
     if sub.status in (SubmissionStatus.PENDING, SubmissionStatus.RUNNING):
         sub = await _sync_submission_status(session, sub)
+
+    # Sanitize report for students — strip expected/actual output details
+    if current_user.role == UserRole.STUDENT:
+        detail = SubmissionDetail.model_validate(sub)
+        detail.report = _sanitize_report_for_student(detail.report)
+        return detail
+
     return sub
 
 
@@ -317,3 +389,70 @@ async def get_submission_logs(
         )
     except VSCodeManagerError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)
+
+
+# ── List submissions with student info (professor view) ───────
+
+@router.get("/detailed/", response_model=list[dict])
+async def list_submissions_detailed(
+    session: SessionDep,
+    current_user: ProfessorUser,
+    assignment_id: uuid.UUID | None = None,
+    student_name: str | None = None,
+    skip: int = 0,
+    limit: int = 200,
+) -> Any:
+    """List submissions with student name/email for professor filtering.
+    Optionally filter by student name (partial match on full_name or email).
+    """
+    base = select(Submission, User).join(
+        User, Submission.student_id == User.id
+    )
+
+    if assignment_id:
+        base = base.where(Submission.assignment_id == assignment_id)
+
+    if current_user.role == UserRole.PROFESSOR:
+        owned = select(Course.id).where(
+            Course.professor_id == current_user.id
+        )
+        owned_assign = select(Assignment.id).where(
+            Assignment.course_id.in_(owned)
+        )
+        base = base.where(Submission.assignment_id.in_(owned_assign))
+
+    if student_name:
+        pattern = f"%{student_name}%"
+        base = base.where(
+            (User.full_name.ilike(pattern)) | (User.email.ilike(pattern))
+        )
+
+    rows = session.exec(
+        base.offset(skip)
+        .limit(limit)
+        .order_by(col(Submission.submitted_at).desc())
+    ).all()
+
+    results = []
+    for sub, student in rows:
+        if sub.status in (SubmissionStatus.PENDING, SubmissionStatus.RUNNING):
+            sub = await _sync_submission_status(session, sub)
+
+        results.append({
+            "id": str(sub.id),
+            "vm_submission_id": sub.vm_submission_id,
+            "assignment_id": str(sub.assignment_id),
+            "student_id": str(sub.student_id),
+            "student_name": student.full_name or "",
+            "student_email": student.email,
+            "status": sub.status,
+            "earned_points": sub.earned_points,
+            "total_points": sub.total_points,
+            "percentage": sub.percentage,
+            "is_late": sub.is_late,
+            "submitted_at": sub.submitted_at.isoformat(),
+            "evaluated_at": sub.evaluated_at.isoformat() if sub.evaluated_at else None,
+            "report": sub.report,
+        })
+
+    return results
