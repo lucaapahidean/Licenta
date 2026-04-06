@@ -45,6 +45,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { MossSection } from "@/components/Assignments/MossSection"
 import useAuth from "@/hooks/useAuth"
 import useCustomToast from "@/hooks/useCustomToast"
 
@@ -386,6 +387,11 @@ function AssignmentDetail() {
       {/* Professor: Evaluation Bundle Upload */}
       {isProfessor && (
         <EvalUploadCard assignment={assignment} assignmentId={assignmentId} />
+      )}
+
+      {/* Professor: MOSS Plagiarism Check */}
+      {isProfessor && assignment.status !== "draft" && (
+        <MossSection assignmentId={assignmentId} />
       )}
 
       {/* Student: Workspace Area */}

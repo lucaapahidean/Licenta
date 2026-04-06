@@ -440,6 +440,39 @@ def create_submission(
     # Snapshot the workspace from the running pod
     source_tar = _snapshot_workspace(pod_name)
 
+    # Store the snapshot for later MOSS analysis
+    import base64 as _b64
+    try:
+        from moss import router as _moss_router
+        from moss import _snapshot_dir, sanitize_name as _san
+        from pathlib import Path
+        import json as _json, shutil as _shutil
+        from datetime import datetime as _dt, timezone as _tz
+
+        safe_assignment = _san(assignment_id)
+        safe_user = _san(user_id)
+        snap_base = os.environ.get("EVALUATIONS_PATH", "/data/evaluations")
+        dest = Path(snap_base) / "_snapshots" / safe_assignment / safe_user
+
+        if dest.exists():
+            _shutil.rmtree(dest)
+        dest.mkdir(parents=True, exist_ok=True)
+
+        (dest / "source.tar.gz").write_bytes(source_tar)
+        meta = {
+            "submission_id": submission_id,
+            "assignment_id": assignment_id,
+            "user_id": user_id,
+            "stored_at": _dt.now(_tz.utc).isoformat(),
+            "size_bytes": len(source_tar),
+        }
+        (dest / "metadata.json").write_text(_json.dumps(meta, indent=2))
+        logger.info(f"Stored MOSS snapshot for {submission_id}")
+    except Exception as e:
+    
+    # Non-fatal — don't break the submission if snapshot storage fails
+    logger.warning(f"Failed to store MOSS snapshot: {e}")
+
     # Generate submission ID
     submission_id = f"sub-{sanitize_name(user_id)}-{uuid.uuid4().hex[:8]}"
 

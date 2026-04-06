@@ -52,6 +52,7 @@ class UserBase(SQLModel):
     is_superuser: bool = False
     full_name: str | None = Field(default=None, max_length=255)
     role: UserRole = Field(default=UserRole.STUDENT)
+    moss_user_id: int | None = None
 
 
 class UserCreate(UserBase):
@@ -72,6 +73,7 @@ class UserUpdate(UserBase):
 class UserUpdateMe(SQLModel):
     full_name: str | None = Field(default=None, max_length=255)
     email: EmailStr | None = Field(default=None, max_length=255)
+    moss_user_id: int | None = None
 
 
 class UpdatePassword(SQLModel):
@@ -273,6 +275,21 @@ class EnrollGroups(SQLModel):
 
 
 # ═══════════════════════════════════════════════════════════════
+#  MOSS Configuration Schema
+# ═══════════════════════════════════════════════════════════════
+
+class MossConfigSchema(SQLModel):
+    """Default MOSS configuration values."""
+    language: str = "c"
+    ignore_limit: int = 10
+    num_matching: int = 250
+    directory_mode: bool = True
+    comment: str = ""
+    experimental: bool = False
+    base_file_patterns: list[str] = []
+
+
+# ═══════════════════════════════════════════════════════════════
 #  Assignment
 # ═══════════════════════════════════════════════════════════════
 
@@ -307,6 +324,8 @@ class Assignment(AssignmentBase, table=True):
     pipeline_config: dict | None = Field(default=None, sa_column=Column(JSON))
     evaluation_uploaded: bool = Field(default=False)
     vm_assignment_id: str | None = Field(default=None, max_length=200)
+    moss_config: dict | None = Field(default=None, sa_column=Column(JSON))
+    moss_result: dict | None = Field(default=None, sa_column=Column(JSON))
     created_at: datetime = Field(
         default_factory=utcnow, sa_type=DateTime(timezone=True)
     )

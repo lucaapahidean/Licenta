@@ -246,6 +246,7 @@ export type UserCreate = {
     is_superuser?: boolean;
     full_name?: (string | null);
     role?: UserRole;
+    moss_user_id?: (number | null);
     password: string;
 };
 
@@ -255,6 +256,7 @@ export type UserPublic = {
     is_superuser?: boolean;
     full_name?: (string | null);
     role?: UserRole;
+    moss_user_id?: (number | null);
     id: string;
     created_at?: (string | null);
 };
@@ -278,12 +280,14 @@ export type UserUpdate = {
     is_superuser?: boolean;
     full_name?: (string | null);
     role?: UserRole;
+    moss_user_id?: (number | null);
     password?: (string | null);
 };
 
 export type UserUpdateMe = {
     full_name?: (string | null);
     email?: (string | null);
+    moss_user_id?: (number | null);
 };
 
 export type ValidationError = {

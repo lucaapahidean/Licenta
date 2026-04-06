@@ -12,6 +12,7 @@ from app.api.routes import (
     users,
     utils,
     workspaces,
+    moss,
 )
 
 api_router = APIRouter()
@@ -26,3 +27,4 @@ api_router.include_router(workspaces.router)
 api_router.include_router(submissions.router)
 api_router.include_router(evaluations.router)
 api_router.include_router(notifications.router)
+api_router.include_router(moss.router)

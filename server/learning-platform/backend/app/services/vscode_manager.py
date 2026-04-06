@@ -274,6 +274,62 @@ async def list_submissions(
 
 
 # ═══════════════════════════════════════════════════════════════
+#  MOSS Plagiarism Check
+# ═══════════════════════════════════════════════════════════════
+
+async def store_submission_snapshot(
+    submission_id: str,
+    assignment_id: str,
+    user_id: str,
+    source_b64: str,
+) -> dict:
+    """POST /snapshots/{submission_id} — Store a submission source snapshot."""
+    client = get_client()
+    resp = await client.post(
+        f"/snapshots/{submission_id}",
+        data={
+            "assignment_id": assignment_id,
+            "user_id": user_id,
+            "source_b64": source_b64,
+        },
+    )
+    return _check_response(resp)
+
+
+async def list_moss_snapshots(assignment_id: str) -> list:
+    """GET /snapshots/{assignment_id} — List stored snapshots."""
+    client = get_client()
+    resp = await client.get(f"/snapshots/{assignment_id}")
+    return _check_response(resp)
+
+
+async def run_moss_check(assignment_id: str, config: dict) -> dict:
+    """POST /moss/{assignment_id} — Run MOSS plagiarism check."""
+    client = get_client()
+    resp = await client.post(
+        f"/moss/{assignment_id}",
+        json=config,
+    )
+    return _check_response(resp)
+
+
+async def get_moss_results(assignment_id: str) -> dict:
+    """GET /moss/{assignment_id} — Get MOSS check results."""
+    client = get_client()
+    resp = await client.get(f"/moss/{assignment_id}")
+    return _check_response(resp)
+
+
+async def get_moss_logs(assignment_id: str, lines: int = 500) -> dict:
+    """GET /moss/{assignment_id}/logs — Get MOSS job logs."""
+    client = get_client()
+    resp = await client.get(
+        f"/moss/{assignment_id}/logs", params={"lines": lines}
+    )
+    return _check_response(resp)
+
+
+# ═══════════════════════════════════════════════════════════════
 #  Health Check
 # ═══════════════════════════════════════════════════════════════
 

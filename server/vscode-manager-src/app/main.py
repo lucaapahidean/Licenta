@@ -13,6 +13,7 @@ import base64
 from typing import Optional, List
 from datetime import datetime, timezone
 from evaluation import router as evaluation_router, init_evaluation_router
+from moss import router as moss_router, init_moss_router
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
@@ -29,6 +30,7 @@ app.add_middleware(
 )
 
 app.include_router(evaluation_router)
+app.include_router(moss_router)
 
 # K8s Setup
 try:
@@ -41,6 +43,7 @@ apps_v1_api = client.AppsV1Api()
 networking_v1_api = client.NetworkingV1Api()
 batch_v1_api = client.BatchV1Api()
 init_evaluation_router(core_v1_api, apps_v1_api, batch_v1_api, networking_v1_api)
+init_moss_router(core_v1_api, batch_v1_api)
 
 # Constants
 NAMESPACE = os.environ.get("KUBERNETES_NAMESPACE", "default")
