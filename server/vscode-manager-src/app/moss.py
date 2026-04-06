@@ -167,7 +167,6 @@ class MossConfig(BaseModel):
     directory_mode: bool = True
     comment: str = ""
     experimental: bool = False
-    image_name: str = "c-basics"  # devcontainer image (has the right compilers)
     base_file_patterns: list[str] = []  # e.g. ["main_base.c"]
 
 
@@ -212,8 +211,7 @@ def run_moss_check(assignment_id: str, config: MossConfig):
 
     # Create the MOSS job
     job_name = f"moss-{safe_assignment}-{uuid.uuid4().hex[:6]}"
-    safe_image = sanitize_name(config.image_name)
-    image_ref = f"{EXTERNAL_REGISTRY}/{safe_image}:latest"
+    image_ref = f"{EXTERNAL_REGISTRY}/moss-runner:latest"
 
     labels = {
         "app": "moss-check",
@@ -250,7 +248,7 @@ def run_moss_check(assignment_id: str, config: MossConfig):
 echo "Extracting base files..."
 mkdir -p /submissions/base
 for pattern in {' '.join(config.base_file_patterns)}; do
-    find /evaluation -name "$pattern" -exec cp {{}} /submissions/base/ \\;
+    find /data/{safe_assignment} -name "$pattern" -exec cp {{}} /submissions/base/ \\;
 done
 ls -la /submissions/base/ 2>/dev/null || echo "No base files found"
 """
@@ -271,7 +269,7 @@ pip install --quiet mosspy 2>/dev/null || pip install --quiet --break-system-pac
 echo "Extracting student submissions..."
 mkdir -p /submissions
 
-SNAP_DIR="/snapshots/{safe_assignment}"
+SNAP_DIR="/data/_snapshots/{safe_assignment}"
 if [ ! -d "$SNAP_DIR" ]; then
     echo "ERROR: Snapshot directory not found: $SNAP_DIR"
     exit 1
@@ -344,15 +342,8 @@ echo "=== MOSS Check Complete ==="
                             command=["/bin/bash", "/entry/entrypoint.sh"],
                             volume_mounts=[
                                 client.V1VolumeMount(
-                                    name="snapshots",
-                                    mount_path="/snapshots",
-                                    sub_path="_snapshots",
-                                    read_only=True,
-                                ),
-                                client.V1VolumeMount(
-                                    name="evaluation",
-                                    mount_path="/evaluation",
-                                    sub_path=safe_assignment,
+                                    name="evaluations",
+                                    mount_path="/data",
                                     read_only=True,
                                 ),
                                 client.V1VolumeMount(
@@ -382,13 +373,7 @@ echo "=== MOSS Check Complete ==="
                     ],
                     volumes=[
                         client.V1Volume(
-                            name="snapshots",
-                            persistent_volume_claim=client.V1PersistentVolumeClaimVolumeSource(
-                                claim_name="evaluations-pvc",
-                            ),
-                        ),
-                        client.V1Volume(
-                            name="evaluation",
+                            name="evaluations",
                             persistent_volume_claim=client.V1PersistentVolumeClaimVolumeSource(
                                 claim_name="evaluations-pvc",
                             ),
