@@ -76,6 +76,7 @@ export type Body_workspaces_build_image = {
 export type Body_workspaces_create_instance = {
     image_name: string;
     storage_size?: string;
+    assignment_id?: (string | null);
 };
 
 export type CourseCreate = {

@@ -221,6 +221,7 @@ function AssignmentDetail() {
         throw new Error("No workspace image configured")
       const fd = new FormData()
       fd.append("image_name", assignment.image_name)
+      fd.append("assignment_id", assignmentId)
       return api("/api/v1/workspaces/instances", { method: "POST", body: fd })
     },
     onSuccess: (data) => {

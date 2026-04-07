@@ -335,7 +335,8 @@ def ensure_pvc(name: str, storage: str, labels: dict):
 async def create_instance(
     user_id: str = Form(...),
     image_name: str = Form(...),
-    storage_size: str = Form("2Gi")
+    storage_size: str = Form("2Gi"),
+    assignment_id: Optional[str] = Form(None),
 ):
     """Create a VS Code Server instance"""
     instance_id = f"{user_id}-{uuid.uuid4().hex[:6]}"
@@ -372,8 +373,14 @@ chown -R root:root /shared
 find /shared -type d -exec chmod 755 {{}} \\;
 find /shared -type f -exec chmod 644 {{}} \\;
 
-# Workspace is already baked into the image at /workspace with correct permissions
-# No extraction needed!
+# Workspace is already baked into the image at /workspace with correct permissions.
+# If the init container copied a snapshot, restore it now.
+SNAP="/snapshot-staging/source.tar.gz"
+if [ -f "$SNAP" ]; then
+    echo "Restoring last submission snapshot over workspace..."
+    tar xzf "$SNAP" -C /workspace 2>/dev/null || true
+    echo "Snapshot restored."
+fi
 
 # 2. Start Server
 echo "Starting VS Code Server..."
@@ -433,6 +440,91 @@ exec "$CODE_BIN" serve-web \\
     )
     core_v1_api.create_namespaced_config_map(NAMESPACE, script_cm)
     
+    # Build volume mounts and volumes for the main container
+    container_volume_mounts = [
+        client.V1VolumeMount(
+            name="shared",
+            mount_path="/shared"
+        ),
+        client.V1VolumeMount(
+            name="init-script",
+            mount_path="/init"
+        ),
+        client.V1VolumeMount(
+            name="snapshot-staging",
+            mount_path="/snapshot-staging",
+            read_only=True,
+        ),
+    ]
+    pod_volumes = [
+        client.V1Volume(
+            name="shared",
+            persistent_volume_claim=client.V1PersistentVolumeClaimVolumeSource(
+                claim_name=f"{user_id}-shared"
+            )
+        ),
+        client.V1Volume(
+            name="init-script",
+            config_map=client.V1ConfigMapVolumeSource(
+                name=script_cm_name,
+                default_mode=0o755
+            )
+        ),
+        client.V1Volume(
+            name="snapshot-staging",
+            empty_dir=client.V1EmptyDirVolumeSource(),
+        ),
+    ]
+
+    # Build init containers list — if assignment_id is provided, add an init
+    # container that mounts the evaluations PVC, copies the snapshot to the
+    # emptyDir, then exits.  The PVC is only held for the few seconds the
+    # init container runs.
+    init_containers = []
+    if assignment_id:
+        safe_user = sanitize_name(user_id)
+        safe_assign = sanitize_name(assignment_id)
+        snapshot_src = f"/evaluations/_snapshots/{safe_assign}/{safe_user}/source.tar.gz"
+
+        pod_volumes.append(
+            client.V1Volume(
+                name="evaluations",
+                persistent_volume_claim=client.V1PersistentVolumeClaimVolumeSource(
+                    claim_name="evaluations-pvc",
+                    read_only=True,
+                )
+            )
+        )
+        init_containers.append(
+            client.V1Container(
+                name="snapshot-copy",
+                image="registry.k8s.local/alpine:latest",
+                image_pull_policy="IfNotPresent",
+                command=[
+                    "sh", "-c",
+                    f'if [ -f "{snapshot_src}" ]; then '
+                    f'cp "{snapshot_src}" /staging/source.tar.gz && '
+                    f'echo "Snapshot copied to staging"; '
+                    f'else echo "No snapshot found"; fi'
+                ],
+                volume_mounts=[
+                    client.V1VolumeMount(
+                        name="evaluations",
+                        mount_path="/evaluations",
+                        read_only=True,
+                    ),
+                    client.V1VolumeMount(
+                        name="snapshot-staging",
+                        mount_path="/staging",
+                    ),
+                ],
+                resources=client.V1ResourceRequirements(
+                    limits={"cpu": "200m", "memory": "64Mi"},
+                    requests={"cpu": "50m", "memory": "32Mi"},
+                ),
+            )
+        )
+
     # Create Deployment
     deployment = client.V1Deployment(
         metadata=client.V1ObjectMeta(
@@ -453,6 +545,7 @@ exec "$CODE_BIN" serve-web \\
                     labels={"app": "vscode-server", "instance": instance_id}
                 ),
                 spec=client.V1PodSpec(
+                    init_containers=init_containers or None,
                     containers=[
                         client.V1Container(
                             name="main",
@@ -464,33 +557,10 @@ exec "$CODE_BIN" serve-web \\
                                 run_as_user=0,
                                 run_as_group=0
                             ),
-                            volume_mounts=[
-                                client.V1VolumeMount(
-                                    name="shared",
-                                    mount_path="/shared"
-                                ),
-                                client.V1VolumeMount(
-                                    name="init-script",
-                                    mount_path="/init"
-                                )
-                            ]
+                            volume_mounts=container_volume_mounts,
                         )
                     ],
-                    volumes=[
-                        client.V1Volume(
-                            name="shared",
-                            persistent_volume_claim=client.V1PersistentVolumeClaimVolumeSource(
-                                claim_name=f"{user_id}-shared"
-                            )
-                        ),
-                        client.V1Volume(
-                            name="init-script",
-                            config_map=client.V1ConfigMapVolumeSource(
-                                name=script_cm_name,
-                                default_mode=0o755
-                            )
-                        )
-                    ]
+                    volumes=pod_volumes,
                 )
             )
         )
@@ -549,7 +619,7 @@ exec "$CODE_BIN" serve-web \\
     
     return VSCodeServerResponse(
         instance_id=instance_id,
-        url=f"https://{BASE_DOMAIN}{path}?tkn={token}",
+        url=f"https://{BASE_DOMAIN}{path}?tkn={token}&folder=/workspace",
         access_token=token,
         status="Created"
     )
@@ -611,7 +681,7 @@ def get_instance(instance_id: str):
     return InstanceDetail(
         instance_id=instance_id,
         user_id=user_id,
-        url=f"https://{BASE_DOMAIN}{path}?tkn={token}",
+        url=f"https://{BASE_DOMAIN}{path}?tkn={token}&folder=/workspace",
         access_token=token,
         status="Running" if dep.spec.replicas > 0 else "Stopped",
         pod_status=pod_status,

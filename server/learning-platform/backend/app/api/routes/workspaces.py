@@ -87,17 +87,34 @@ async def get_build_logs(
 
 @router.post("/instances")
 async def create_instance(
+    session: SessionDep,
     current_user: CurrentUser,
     image_name: str = Form(...),
     storage_size: str = Form("2Gi"),
+    assignment_id: str | None = Form(None),
 ) -> Any:
     """inst-create: Launch a new VS Code Server instance for the current user."""
     user_slug = current_user.email.split("@")[0].lower().replace(".", "-")
+
+    # Resolve platform assignment UUID → vm_assignment_id (the slug
+    # that vscode-manager uses to key snapshots on its PVC)
+    vm_assignment_id = None
+    if assignment_id:
+        from app.models import Assignment
+        import uuid as _uuid
+        try:
+            assignment = session.get(Assignment, _uuid.UUID(assignment_id))
+            if assignment:
+                vm_assignment_id = assignment.vm_assignment_id
+        except (ValueError, AttributeError):
+            pass  # invalid UUID or no vm_assignment_id — skip restore
+
     try:
         return await vscode_manager.create_instance(
             user_id=user_slug,
             image_name=image_name,
             storage_size=storage_size,
+            assignment_id=vm_assignment_id,
         )
     except VSCodeManagerError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)

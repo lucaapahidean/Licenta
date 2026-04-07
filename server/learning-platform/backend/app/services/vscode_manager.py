@@ -126,18 +126,19 @@ async def get_build_logs(job_name: str, lines: int = 100) -> dict:
 # ═══════════════════════════════════════════════════════════════
 
 async def create_instance(
-    user_id: str, image_name: str, storage_size: str = "2Gi"
+    user_id: str, image_name: str, storage_size: str = "2Gi",
+    assignment_id: str | None = None,
 ) -> dict:
     """POST /instances — Launch a VS Code Server instance."""
     client = get_client()
-    resp = await client.post(
-        "/instances",
-        data={
-            "user_id": user_id,
-            "image_name": image_name,
-            "storage_size": storage_size,
-        },
-    )
+    data = {
+        "user_id": user_id,
+        "image_name": image_name,
+        "storage_size": storage_size,
+    }
+    if assignment_id:
+        data["assignment_id"] = assignment_id
+    resp = await client.post("/instances", data=data)
     return _check_response(resp)
 
 

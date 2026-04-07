@@ -440,6 +440,9 @@ def create_submission(
     # Snapshot the workspace from the running pod
     source_tar = _snapshot_workspace(pod_name)
 
+    # Generate submission ID
+    submission_id = f"sub-{sanitize_name(user_id)}-{uuid.uuid4().hex[:8]}"
+
     # Store the snapshot for later MOSS analysis
     import base64 as _b64
     try:
@@ -471,9 +474,6 @@ def create_submission(
     except Exception as e:
         # Non-fatal — don't break the submission if snapshot storage fails
         logger.warning(f"Failed to store MOSS snapshot: {e}")
-
-    # Generate submission ID
-    submission_id = f"sub-{sanitize_name(user_id)}-{uuid.uuid4().hex[:8]}"
 
     try:
         job_name = _create_evaluation_job(

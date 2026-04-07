@@ -383,6 +383,17 @@ export const Body_workspaces_create_instanceSchema = {
             type: 'string',
             title: 'Storage Size',
             default: '2Gi'
+        },
+        assignment_id: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Assignment Id'
         }
     },
     type: 'object',
