@@ -346,15 +346,21 @@ Back on `k8s-cp`:
 
 ```bash
 kubectl get nodes -o wide
-# Expected:
-#   k8s-cp   Ready   control-plane
-#   k8s-w1   Ready   <none>
-#   k8s-w2   Ready   <none>
+# Expected (Nova appends .novalocal to the hostname, so node names will be FQDNs):
+#   k8s-cp.novalocal   Ready   control-plane
+#   k8s-w1.novalocal   Ready   <none>
+#   k8s-w2.novalocal   Ready   <none>
 
 # Allow MetalLB / ingress to schedule on the workers
-kubectl label node k8s-w1 node.kubernetes.io/exclude-from-external-load-balancers-
-kubectl label node k8s-w2 node.kubernetes.io/exclude-from-external-load-balancers-
+kubectl label node k8s-w1.novalocal node.kubernetes.io/exclude-from-external-load-balancers-
+kubectl label node k8s-w2.novalocal node.kubernetes.io/exclude-from-external-load-balancers-
 ```
+
+> **Node naming**: every later `nodeSelector: kubernetes.io/hostname` in this
+> runbook needs the FQDN (`k8s-w1.novalocal`, not `k8s-w1`). If you'd rather
+> have short names, set `KUBELET_EXTRA_ARGS="--hostname-override=k8s-w1"` in
+> `/etc/sysconfig/kubelet` on each node before `kubeadm join`. We don't do
+> that here — `.novalocal` is harmless.
 
 ---
 
@@ -415,7 +421,7 @@ kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/cont
 kubectl patch svc ingress-nginx-controller -n ingress-nginx \
   -p '{"spec":{"type":"LoadBalancer"}}'
 kubectl -n ingress-nginx patch deploy ingress-nginx-controller \
-  -p '{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/hostname":"k8s-w1"}}}}}'
+  -p '{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/hostname":"k8s-w1.novalocal"}}}}}'
 
 kubectl get svc -n ingress-nginx ingress-nginx-controller -w
 # Wait for EXTERNAL-IP=10.10.10.50
@@ -451,7 +457,7 @@ kubectl apply -f k8s-manifests/registry-deployment.yaml
 kubectl apply -f k8s-manifests/registry-ingress.yaml
 
 kubectl patch deployment docker-registry -n registry \
-  -p '{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/hostname":"k8s-w1"}}}}}'
+  -p '{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/hostname":"k8s-w1.novalocal"}}}}}'
 
 kubectl get all,pv,pvc,ingress -n registry
 ```
