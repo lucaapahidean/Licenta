@@ -253,7 +253,12 @@ sudo dnf update -y
 sudo dnf install -y vim curl wget git htop bind-utils iptables iproute-tc \
                     buildah skopeo
 
-# /etc/hosts — every node resolves the others and the service hostnames
+# /etc/hosts — every node resolves the others and the service hostnames.
+# Disable cloud-init's manage_etc_hosts FIRST so it doesn't wipe these on reboot.
+sudo tee /etc/cloud/cloud.cfg.d/99-disable-hosts.cfg <<'EOF'
+manage_etc_hosts: false
+EOF
+
 sudo tee -a /etc/hosts <<'EOF'
 10.10.10.10 k8s-cp
 10.10.10.20 k8s-w1
