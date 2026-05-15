@@ -3,32 +3,35 @@
 End-to-end runbook to deploy the full stack (Kubernetes cluster + private registry
 + vscode-server manager + learning platform) on the FSISC OpenStack tenant.
 
-Topology chosen: **1 control plane + 2 workers**, all **Ubuntu 24.04 LTS**, on a
-private project network `10.10.10.0/24`. Access from your laptop is via the
-OpenVPN tunnel (`client.ovpn`) — no floating IPs are required as long as the VPN
-routes the tenant network. If it does not, see
-[Appendix A](#appendix-a-floating-ip-fallback).
+Topology chosen: **1 control plane + 2 workers**, all **Fedora 42**, on a
+private project network `10.10.10.0/24`. Each node gets a floating IP for
+SSH and browser access; cluster-internal traffic still uses the fixed
+10.10.10.x addresses.
 
-| Node          | Flavor       | vCPU / RAM / Disk     | Fixed IP       |
-|---------------|--------------|------------------------|----------------|
-| `k8s-cp`      | `c1.2xlarge` | 16 / 16 GB / 160 GB   | `10.10.10.10`  |
-| `k8s-w1`      | `m1.large`   | 4 / 8 GB / 80 GB      | `10.10.10.20`  |
-| `k8s-w2`      | `m1.large`   | 4 / 8 GB / 80 GB      | `10.10.10.30`  |
+| Node     | Flavor       | vCPU / RAM / Disk     | Fixed IP       | Floating IP   |
+|----------|--------------|------------------------|----------------|---------------|
+| `k8s-cp` | `c1.2xlarge` | 16 / 16 GB / 160 GB   | `10.10.10.10`  | allocated     |
+| `k8s-w1` | `m1.large`   | 4 / 8 GB / 80 GB      | `10.10.10.20`  | allocated     |
+| `k8s-w2` | `m1.large`   | 4 / 8 GB / 80 GB      | `10.10.10.30`  | allocated     |
 
-Total quota use: 24 vCPU / 32 GB RAM / 320 GB — well inside the 32 vCPU / 160 GB
-project cap.
+Total quota use: 24 vCPU / 32 GB RAM / 320 GB — well inside the 32 vCPU /
+160 GB project cap.
 
-> The local-libvirt guide (`setup.md`) used a 10.10.10.0/24 network with MetalLB
-> advertising 10.10.10.50–10.10.10.59 as service IPs. We deliberately keep the
-> **same** addressing on OpenStack so every certificate (`registry.k8s.local`
-> 10.10.10.50, etc.) and every manifest (`metallb-config.yaml`) works unchanged.
+> **Why floating IPs and not direct VPN access**: Pre-creating Neutron ports
+> with `--allowed-address` flips `port_security_enabled` to `False` on this
+> cloud, and that combination silently breaks TCP ingress on the fixed IP
+> (ICMP still works — confusing but consistent). The proven workaround,
+> matching the WordPress reference setup, is to let Nova auto-create the
+> port (which keeps port-security on and SG enforcement working) and add
+> `allowed-address-pairs` afterwards with `openstack port set`. Floating IPs
+> reach the VM through a different datapath that isn't affected.
 
-> **Why Ubuntu and not Fedora**: The Fedora 42 cloud image on this OpenStack
-> ships with an sshd that does not reliably listen on the tenant interface
-> after first boot. Ubuntu 24.04 is the battle-tested image for this cloud
-> and avoids that whole class of problems. All package names below assume
-> Ubuntu/`apt`; if you ever swap distro, every section under "Prepare every
-> node" needs to be revisited.
+> The local-libvirt guide (`setup.md`) used a 10.10.10.0/24 network with
+> MetalLB advertising 10.10.10.50–10.10.10.59 as service IPs. We keep the
+> same addressing here so every certificate (`registry.k8s.local` SAN
+> 10.10.10.50, etc.) and every manifest works unchanged. From your laptop
+> you reach those services via the floating IP attached to `k8s-w1`, mapped
+> to the service hostnames in `/etc/hosts`.
 
 ---
 
@@ -41,25 +44,23 @@ pip install --user python-openstackclient
 # Source the credentials
 cd ~/Documents/DEMO
 source app-cred-cli-access-openrc.sh
-openstack token issue          # smoke test — must succeed
+openstack --insecure token issue          # smoke test
 ```
 
-**TLS to internal endpoints**: Keystone has a public FQDN cert, but Nova/Neutron/
-Glance use an internal CA you don't trust. Every command below uses
-`--insecure`. If you'd rather not, persist the flag for the session:
+Keystone has a public FQDN cert; Nova/Neutron/Glance use an internal CA you
+don't trust. Every command below uses `--insecure`. Persist it if you like:
 
 ```bash
 alias openstack='openstack --insecure'
 ```
 
-Bring the VPN tunnel up in another terminal and keep it up:
+Bring the VPN up in another terminal (you'll only need it if you later want
+to reach the fixed-IP subnet directly; for everything in this runbook the
+floating IPs are enough):
 
 ```bash
 sudo openvpn --config client.ovpn
 ```
-
-Once the VPN is up, confirm it gives you a route into the tenant. After
-step 1.5 you should be able to `ping 10.10.10.10` from your laptop.
 
 ---
 
@@ -77,7 +78,7 @@ openstack --insecure keypair create --public-key ~/.ssh/k8s_openstack.pub k8s-ke
 ```bash
 openstack --insecure network create k8s-net
 
-# Allocation pool leaves .10/.20/.30 free for static node ports and
+# Allocation pool leaves .10/.20/.30 free for static node IPs and
 # .50-.59 free for MetalLB.
 openstack --insecure subnet create k8s-subnet \
   --network k8s-net \
@@ -92,114 +93,139 @@ openstack --insecure router set k8s-router --external-gateway ext-net
 openstack --insecure router add subnet k8s-router k8s-subnet
 ```
 
-### 1.3 Security group
+### 1.3 Security group rules
+
+We keep the standard `default` SG but open the ports the cluster needs.
+This mirrors the working WordPress reference setup.
 
 ```bash
-openstack --insecure security group create k8s-sg \
-  --description "K8s cluster + MetalLB + Ingress"
+# Helper: ignore "already exists" errors
+add_rule() { openstack --insecure security group rule create default "$@" 2>/dev/null || true; }
 
-# East-west: open everything within the SG
-openstack --insecure security group rule create k8s-sg --remote-group k8s-sg --protocol tcp --dst-port 1:65535
-openstack --insecure security group rule create k8s-sg --remote-group k8s-sg --protocol udp --dst-port 1:65535
-openstack --insecure security group rule create k8s-sg --remote-group k8s-sg --protocol icmp
-
-# Ingress from anywhere reachable via the VPN
+# Inbound TCP — from anywhere reachable (laptop via FIP, ext-net DNAT)
 for port in 22 80 443 6443 8472; do
-  openstack --insecure security group rule create k8s-sg \
-    --protocol tcp --dst-port ${port}:${port} --remote-ip 0.0.0.0/0
+  add_rule --protocol tcp --dst-port ${port}:${port} --remote-ip 0.0.0.0/0
 done
-openstack --insecure security group rule create k8s-sg --protocol icmp --remote-ip 0.0.0.0/0
-openstack --insecure security group rule create k8s-sg \
-  --protocol tcp --dst-port 30000:32767 --remote-ip 0.0.0.0/0
+add_rule --protocol tcp --dst-port 30000:32767 --remote-ip 0.0.0.0/0
+add_rule --protocol icmp --remote-ip 0.0.0.0/0
+
+# East-west between cluster nodes (default SG already allows same-SG ingress,
+# but be explicit for VXLAN / kubelet / etcd / NodePort)
+add_rule --remote-group default --protocol tcp --dst-port 1:65535
+add_rule --remote-group default --protocol udp --dst-port 1:65535
+add_rule --remote-group default --protocol icmp
+
+openstack --insecure security group rule list default
 ```
 
-### 1.4 Pre-create ports — pinned IPs **and** allowed-address-pairs
-
-Neutron's port-security drops packets sourced from any IP not bound to a port,
-so MetalLB's ARP-announced pool IPs would be silently dropped. We solve it by
-adding `allowed-address-pairs` covering the entire `.50–.59` range on every
-node port.
+### 1.4 Boot the three VMs — auto-created ports with fixed IPs
 
 ```bash
-for n in cp w1 w2; do
-  case $n in
-    cp) ip=10.10.10.10 ;;
-    w1) ip=10.10.10.20 ;;
-    w2) ip=10.10.10.30 ;;
-  esac
-  openstack --insecure port create \
-    --network k8s-net \
-    --fixed-ip subnet=k8s-subnet,ip-address=${ip} \
-    --security-group k8s-sg \
-    --allowed-address ip-address=10.10.10.50/29 \
-    --allowed-address ip-address=10.10.10.56/30 \
-    k8s-${n}-port
-done
-```
+IMG=$(openstack --insecure image show "Fedora 42" -f value -c id)
+NET=$(openstack --insecure network show k8s-net -f value -c id)
 
-(`10.10.10.50/29` covers `.48-.55`; `10.10.10.56/30` covers `.56-.59`. Together
-they cover the entire `.50-.59` MetalLB pool.)
-
-> **Note**: On this cloud, `--allowed-address` at port-create time appears to
-> set `port_security_enabled: False`. That's fine for our purposes (and even
-> safer than relying on SGs alone, because nothing is filtered), but be aware
-> the SG rules in 1.3 are belt-and-braces, not load-bearing. Verify with
-> `openstack --insecure port show k8s-cp-port -c port_security_enabled` if
-> you want to be sure.
-
-### 1.5 Boot the three VMs
-
-```bash
-IMG=$(openstack --insecure image show "Ubuntu 24.04 LTS" -f value -c id)
-
-# Userdata files — keeping them on disk is much more reliable than process
-# substitution, which some shells/locales mangle.
+# Userdata — keep simple, on disk (process-substitution heredocs are fragile)
 for n in cp w1 w2; do
   cat > /tmp/userdata-${n}.yaml <<EOF
 #cloud-config
 hostname: k8s-${n}
 manage_etc_hosts: true
-package_update: true
 EOF
 done
 
+# --nic with v4-fixed-ip lets Nova create the port itself (port_security stays ON,
+# SG enforcement works, TCP ingress works — unlike the pre-created-port path).
 openstack --insecure server create k8s-cp \
-  --flavor c1.2xlarge --image "$IMG" --port k8s-cp-port --key-name k8s-key \
+  --flavor c1.2xlarge --image "$IMG" \
+  --nic net-id="$NET",v4-fixed-ip=10.10.10.10 \
+  --security-group default \
+  --key-name k8s-key \
   --user-data /tmp/userdata-cp.yaml
 
 openstack --insecure server create k8s-w1 \
-  --flavor m1.large --image "$IMG" --port k8s-w1-port --key-name k8s-key \
+  --flavor m1.large --image "$IMG" \
+  --nic net-id="$NET",v4-fixed-ip=10.10.10.20 \
+  --security-group default \
+  --key-name k8s-key \
   --user-data /tmp/userdata-w1.yaml
 
 openstack --insecure server create k8s-w2 \
-  --flavor m1.large --image "$IMG" --port k8s-w2-port --key-name k8s-key \
+  --flavor m1.large --image "$IMG" \
+  --nic net-id="$NET",v4-fixed-ip=10.10.10.30 \
+  --security-group default \
+  --key-name k8s-key \
   --user-data /tmp/userdata-w2.yaml
 
 # Wait for ACTIVE
-watch -n 3 openstack --insecure server list
+until [ "$(openstack --insecure server list -f value -c Status | sort -u)" = "ACTIVE" ]; do
+  openstack --insecure server list -c Name -c Status; echo '---'; sleep 5
+done
 ```
 
-### 1.6 SSH in over the VPN
+### 1.5 Allowed-address-pairs — for MetalLB
 
-Default user on the Ubuntu 24.04 cloud image is `ubuntu`.
+Now that Nova has created the ports, add the MetalLB pool as allowed
+address pairs on each one. This keeps `port_security_enabled: True`.
 
 ```bash
-ssh -i ~/.ssh/k8s_openstack ubuntu@10.10.10.10   # cp
-ssh -i ~/.ssh/k8s_openstack ubuntu@10.10.10.20   # w1
-ssh -i ~/.ssh/k8s_openstack ubuntu@10.10.10.30   # w2
+for n in cp w1 w2; do
+  PORT_ID=$(openstack --insecure port list \
+    --server k8s-${n} --network k8s-net -f value -c ID)
+  openstack --insecure port set "$PORT_ID" \
+    --allowed-address ip-address=10.10.10.50/29 \
+    --allowed-address ip-address=10.10.10.56/30
+done
+
+# Verify — port_security_enabled should be True
+openstack --insecure port show \
+  "$(openstack --insecure port list --server k8s-cp --network k8s-net -f value -c ID)" \
+  -c port_security_enabled -c allowed_address_pairs
 ```
 
-Optional — add to `~/.ssh/config` on your laptop so you don't have to type the
-flags every time:
+(`10.10.10.50/29` covers `.48-.55`; `10.10.10.56/30` covers `.56-.59`. Together
+they cover the entire `.50-.59` MetalLB pool.)
+
+### 1.6 Floating IPs + SSH
+
+```bash
+# Allocate three floating IPs
+for n in cp w1 w2; do
+  FIP=$(openstack --insecure floating ip create ext-net -f value -c floating_ip_address)
+  openstack --insecure server add floating ip k8s-${n} "$FIP"
+  echo "k8s-${n} → $FIP"
+done
+
+# Print them again in copy-paste form
+openstack --insecure server list -c Name -c Networks
+```
+
+Default user on the Fedora 42 cloud image is `fedora`. Add to `~/.ssh/config`:
 
 ```
-Host 10.10.10.10 10.10.10.20 10.10.10.30 k8s-cp k8s-w1 k8s-w2
-    User ubuntu
+Host k8s-cp
+    HostName <FIP_cp>
+    User fedora
+    IdentityFile ~/.ssh/k8s_openstack
+    StrictHostKeyChecking accept-new
+Host k8s-w1
+    HostName <FIP_w1>
+    User fedora
+    IdentityFile ~/.ssh/k8s_openstack
+    StrictHostKeyChecking accept-new
+Host k8s-w2
+    HostName <FIP_w2>
+    User fedora
     IdentityFile ~/.ssh/k8s_openstack
     StrictHostKeyChecking accept-new
 ```
 
-If a VM stays unreachable, see the serial console:
+Then:
+
+```bash
+ssh k8s-cp ; ssh k8s-w1 ; ssh k8s-w2
+```
+
+If a VM stays unreachable, check the serial console:
 
 ```bash
 openstack --insecure console log show k8s-cp | tail -40
@@ -209,16 +235,14 @@ openstack --insecure console log show k8s-cp | tail -40
 
 ## 2. Prepare every node (cp, w1, w2)
 
-Run this whole block on **all three** nodes. It installs CRI-O 1.34, kubeadm
-1.34, and the few utilities the platform-side scripts assume. The block ends
-in a reboot — do `k8s-cp` last (or run all three in parallel).
+Run this whole block on **all three** nodes. Faithful re-run of sections
+2.2–2.6 of `setup.md`. The block ends in a reboot — do `k8s-cp` last (or
+run all three in parallel).
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y vim curl wget git htop dnsutils iptables \
-                        software-properties-common ca-certificates gpg \
-                        socat conntrack ebtables ethtool \
-                        buildah skopeo
+sudo dnf update -y
+sudo dnf install -y vim curl wget git htop bind-utils iptables iproute-tc \
+                    buildah skopeo
 
 # /etc/hosts — every node resolves the others and the service hostnames
 sudo tee -a /etc/hosts <<'EOF'
@@ -228,12 +252,12 @@ sudo tee -a /etc/hosts <<'EOF'
 10.10.10.50 registry.k8s.local vscode.k8s.local platform.k8s.local
 EOF
 
-# Swap (Ubuntu cloud image already has none, but be explicit)
-sudo swapoff -a
-sudo sed -i '/ swap / s/^/#/' /etc/fstab
-
-# Firewall (not running by default on Ubuntu Cloud — disable for good measure)
-sudo systemctl disable --now ufw 2>/dev/null || true
+# Disable swap, SELinux, firewalld
+sudo systemctl stop swap-create@zram0 2>/dev/null || true
+sudo dnf remove -y zram-generator-defaults || true
+sudo sed -i 's/^SELINUX=enforcing/SELINUX=disabled/' /etc/selinux/config
+sudo setenforce 0 || true
+sudo systemctl disable --now firewalld || true
 
 # Kernel modules + sysctl
 sudo tee /etc/modules-load.d/k8s.conf <<EOF
@@ -249,33 +273,22 @@ net.ipv4.ip_forward                 = 1
 EOF
 sudo sysctl --system
 
-# APT keyrings for the official Kubernetes and CRI-O community repos
-sudo mkdir -p /etc/apt/keyrings
-curl -fsSL https://pkgs.k8s.io/core:/stable:/v1.34/deb/Release.key \
-  | sudo gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
-curl -fsSL https://pkgs.k8s.io/addons:/cri-o:/stable:/v1.34/deb/Release.key \
-  | sudo gpg --dearmor -o /etc/apt/keyrings/cri-o-apt-keyring.gpg
-
-echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v1.34/deb/ /" \
-  | sudo tee /etc/apt/sources.list.d/kubernetes.list
-echo "deb [signed-by=/etc/apt/keyrings/cri-o-apt-keyring.gpg] https://pkgs.k8s.io/addons:/cri-o:/stable:/v1.34/deb/ /" \
-  | sudo tee /etc/apt/sources.list.d/cri-o.list
-
-sudo apt-get update
-sudo apt-get install -y cri-o kubelet kubeadm kubectl
-
-# Pin versions — the apt-equivalent of dnf versionlock
-sudo apt-mark hold cri-o kubelet kubeadm kubectl
-
+# CRI-O 1.34
+sudo dnf install -y cri-o1.34 containernetworking-plugins
 sudo systemctl enable --now crio
+
+# Kubernetes 1.34
+sudo dnf install -y kubernetes1.34 kubernetes1.34-kubeadm kubernetes1.34-client
 sudo systemctl enable --now kubelet
+sudo dnf install -y python3-dnf-plugin-versionlock
+sudo dnf versionlock add 'kubernetes*-1.34.*' 'cri-o1.34.*'
 
 sudo reboot
 ```
 
 Wait for all three nodes to come back up, then SSH in again. `crictl version`
-should now report CRI-O 1.34, and `systemctl status kubelet` will show it in a
-crash loop — that's expected until step 3.
+should report CRI-O 1.34; `systemctl status kubelet` shows a crash loop
+until step 3.
 
 ---
 
@@ -292,7 +305,7 @@ mkdir -p $HOME/.kube
 sudo cp -i /etc/kubernetes/admin.conf $HOME/.kube/config
 sudo chown $(id -u):$(id -g) $HOME/.kube/config
 
-# Print the worker join command and copy it for step 4
+# Print the worker join command — copy it for step 4
 kubeadm token create --print-join-command
 
 # Flannel CNI
@@ -313,7 +326,7 @@ kubectl get pods -A        # flannel + system pods running
 
 ## 4. Join the workers (on `k8s-w1` and `k8s-w2`)
 
-Paste the join command printed at the end of step 3 on **each worker**:
+Paste the join command from step 3 on **each worker**:
 
 ```bash
 sudo kubeadm join 10.10.10.10:6443 --token <...> \
@@ -373,22 +386,28 @@ kubectl apply -f k8s-manifests/metallb-config.yaml
 kubectl get ipaddresspools,l2advertisements -n metallb-system
 ```
 
-> **OpenStack gotcha — verify this works**:
-> The `allowed-address-pairs` set on the Neutron ports in step 1.4 is what
-> lets MetalLB's gratuitous ARPs leave the hypervisor. If `EXTERNAL-IP` on
-> the ingress service in step 5.4 stays `<pending>`, or shows but is
-> unreachable from your laptop, the most likely cause is a missing
-> address-pair entry. Re-check:
+> **OpenStack gotcha — verify**:
+> `allowed-address-pairs` on the Neutron ports (step 1.5) is what lets
+> MetalLB's gratuitous ARPs leave the hypervisor. If the ingress service in
+> step 5.4 keeps `<pending>` or its IP isn't reachable from a pod, re-check:
 > ```bash
-> openstack --insecure port show k8s-w1-port -c allowed_address_pairs
+> openstack --insecure port show \
+>   "$(openstack --insecure port list --server k8s-w1 --network k8s-net -f value -c ID)" \
+>   -c allowed_address_pairs -c port_security_enabled
 > ```
 
-### 5.4 NGINX Ingress
+### 5.4 NGINX Ingress — pinned to `k8s-w1`
+
+We pin the ingress controller to `k8s-w1` so the **floating IP attached
+to k8s-w1** consistently routes browser traffic to the right node.
 
 ```bash
 kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.13.3/deploy/static/provider/baremetal/deploy.yaml
 kubectl patch svc ingress-nginx-controller -n ingress-nginx \
   -p '{"spec":{"type":"LoadBalancer"}}'
+kubectl -n ingress-nginx patch deploy ingress-nginx-controller \
+  -p '{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/hostname":"k8s-w1"}}}}}'
+
 kubectl get svc -n ingress-nginx ingress-nginx-controller -w
 # Wait for EXTERNAL-IP=10.10.10.50
 ```
@@ -411,42 +430,40 @@ kubectl create namespace registry
 kubectl create secret tls registry-tls -n registry \
   --cert=registry-setup/registry.crt --key=registry-setup/registry.key
 
-# Registry PV is a hostPath at /mnt/registry. With multiple worker nodes the
-# registry pod lands on ONE of them and the PV is local to that node — so
-# pre-create the directory on every worker AND pin the pod with a nodeSelector.
+# Registry PV is a hostPath at /mnt/registry. With multiple workers the pod
+# lands on ONE of them and the PV is local to that node — pre-create the dir
+# on every worker and pin the deployment to k8s-w1.
 for h in k8s-w1 k8s-w2; do
-  ssh ubuntu@$h "sudo mkdir -p /mnt/registry && sudo chmod 777 /mnt/registry"
+  ssh fedora@$h "sudo mkdir -p /mnt/registry && sudo chmod 777 /mnt/registry"
 done
 
 kubectl apply -f k8s-manifests/registry-storage.yaml
 kubectl apply -f k8s-manifests/registry-deployment.yaml
 kubectl apply -f k8s-manifests/registry-ingress.yaml
 
-# Pin the registry to k8s-w1 so its hostPath PV stays put across restarts
 kubectl patch deployment docker-registry -n registry \
   -p '{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/hostname":"k8s-w1"}}}}}'
 
 kubectl get all,pv,pvc,ingress -n registry
 ```
 
-### 6.1 Trust the registry cert on every node — **Ubuntu paths**
+### 6.1 Trust the registry cert on every node
 
-Run on **all three** nodes. The cert was generated on `k8s-cp`; copy it to the
-workers first.
+Run on **all three** nodes. Generated on `k8s-cp`; copy to workers first.
 
 ```bash
-# On k8s-cp — distribute
-scp ~/Licenta/server/registry-setup/registry.crt ubuntu@k8s-w1:/tmp/
-scp ~/Licenta/server/registry-setup/registry.crt ubuntu@k8s-w2:/tmp/
+# On k8s-cp — distribute (use the floating-IP-resolved hostname from ~/.ssh/config)
+scp ~/Licenta/server/registry-setup/registry.crt fedora@k8s-w1:/tmp/
+scp ~/Licenta/server/registry-setup/registry.crt fedora@k8s-w2:/tmp/
 
-# Then, on EACH node (cp uses its local copy, workers use /tmp/registry.crt):
+# Then on EACH node (cp uses its local copy, workers use /tmp/registry.crt):
 CRT=/tmp/registry.crt   # on cp use: CRT=~/Licenta/server/registry-setup/registry.crt
 
-# Ubuntu system trust store
-sudo cp $CRT /usr/local/share/ca-certificates/registry.crt
-sudo update-ca-certificates
+# Fedora system trust store
+sudo cp $CRT /etc/pki/ca-trust/source/anchors/registry.crt
+sudo update-ca-trust
 
-# CRI-O / buildah / podman trust (same path on both distros)
+# CRI-O / buildah / podman trust
 sudo mkdir -p /etc/containers/certs.d/registry.k8s.local
 sudo mkdir -p /etc/containers/certs.d/docker-registry.registry.svc.cluster.local:5000
 sudo mkdir -p /etc/containers/certs.d/docker-registry.registry.svc:5000
@@ -454,7 +471,6 @@ sudo cp $CRT /etc/containers/certs.d/registry.k8s.local/ca.crt
 sudo cp $CRT /etc/containers/certs.d/docker-registry.registry.svc.cluster.local:5000/ca.crt
 sudo cp $CRT /etc/containers/certs.d/docker-registry.registry.svc:5000/ca.crt
 
-sudo mkdir -p /etc/containers/registries.conf.d
 sudo tee /etc/containers/registries.conf.d/private-registry.conf <<'EOF'
 [[registry]]
 location = "registry.k8s.local"
@@ -496,16 +512,15 @@ openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
   -config vscode-cert.conf -extensions v3_req
 kubectl create secret tls vscode-server-tls --key=vscode.key --cert=vscode.crt
 
-# Trust on the node (Ubuntu)
-sudo cp vscode.crt /usr/local/share/ca-certificates/vscode.crt
-sudo update-ca-certificates
+# Trust on the node
+sudo cp vscode.crt /etc/pki/ca-trust/source/anchors/vscode.crt
+sudo update-ca-trust
 
 # Build & push the manager image(s)
 cd ~/Licenta/server
 bash build-vscode-manager.sh
 bash build-moss-runner.sh   # only if you need the MOSS plagiarism runner
 
-# Deploy
 kubectl apply -f k8s-manifests/vscode-manager.yaml
 kubectl apply -f k8s-manifests/evaluations-storage.yaml
 kubectl get deploy,svc,ingress -l app=vscode-manager
@@ -515,13 +530,11 @@ kubectl get deploy,svc,ingress -l app=vscode-manager
 
 ## 8. Deploy the learning platform (on `k8s-cp`)
 
-Make sure `uv` and `bun` are present on `k8s-cp`:
+Make sure `uv` and `bun` are present:
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
-# Node.js LTS via NodeSource
-curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
-sudo apt-get install -y nodejs
+sudo dnf install -y nodejs npm
 sudo npm install -g bun
 ```
 
@@ -535,9 +548,8 @@ openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
   -addext "subjectAltName=DNS:platform.k8s.local,IP:10.10.10.50"
 kubectl create secret tls platform-tls --key=platform.key --cert=platform.crt
 
-# Trust on the node (Ubuntu)
-sudo cp platform.crt /usr/local/share/ca-certificates/platform.crt
-sudo update-ca-certificates
+sudo cp platform.crt /etc/pki/ca-trust/source/anchors/platform.crt
+sudo update-ca-trust
 ```
 
 ### 8.2 App secrets
@@ -550,7 +562,7 @@ kubectl create secret generic platform-secrets \
   --from-literal=FIRST_SUPERUSER_PASSWORD="$(openssl rand -base64 18)" \
   --dry-run=client -o yaml | kubectl apply -f -
 
-# Save the generated superuser password so you can actually log in
+# Save the generated superuser password
 kubectl get secret platform-secrets -o jsonpath='{.data.FIRST_SUPERUSER_PASSWORD}' | base64 -d
 echo
 ```
@@ -574,47 +586,61 @@ buildah push platform-frontend:latest docker://registry.k8s.local/platform-front
 ```bash
 kubectl apply -f k8s-manifests/platform.yaml
 kubectl get pods -l app=learning-platform -w
-# Expected steady state:
+# Expected:
 #   platform-backend-...    1/1  Running
 #   platform-db-...         1/1  Running
 #   platform-frontend-...   1/1  Running
 ```
 
 > **Postgres on multi-node**: `platform-db` uses a PVC backed by local-path,
-> so its data lives on whichever worker the pod first lands on. The PVC
-> binding keeps the pod pinned across reboots, but if that worker is
-> **destroyed** the data is gone. Acceptable for coursework; swap the
-> StorageClass for Cinder/NFS if this matters.
+> so data lives on whichever worker the pod first lands on. The PVC binding
+> keeps the pod pinned across reboots; if that worker is **destroyed** the
+> data is gone. Acceptable for coursework.
 
 ---
 
 ## 9. Laptop-side wiring
 
-On your **Fedora** laptop (with the VPN up):
+On your **Fedora** laptop. We map the service hostnames to **`k8s-w1`'s
+floating IP** because that's where we pinned the ingress controller. Look it
+up:
 
 ```bash
-sudo tee -a /etc/hosts <<'EOF'
-10.10.10.50 registry.k8s.local vscode.k8s.local platform.k8s.local
-EOF
+FIP_W1=$(openstack --insecure server show k8s-w1 \
+  -f value -c addresses | awk -F"'" '{print $2}' | awk '{print $2}')
+echo "k8s-w1 floating IP: $FIP_W1"
+```
 
-# Trust the three certs so the browser stops complaining (Fedora paths)
-scp -i ~/.ssh/k8s_openstack ubuntu@10.10.10.10:~/Licenta/server/registry-setup/registry.crt /tmp/
-scp -i ~/.ssh/k8s_openstack ubuntu@10.10.10.10:~/Licenta/server/vscode-manager-src/vscode.crt /tmp/
-scp -i ~/.ssh/k8s_openstack ubuntu@10.10.10.10:~/Licenta/server/learning-platform/platform.crt /tmp/
+(If that one-liner gives an empty string, just grab it visually from
+`openstack --insecure server list`.)
+
+```bash
+echo "$FIP_W1 registry.k8s.local vscode.k8s.local platform.k8s.local" | sudo tee -a /etc/hosts
+
+# Trust the three certs (Fedora paths)
+scp fedora@k8s-cp:~/Licenta/server/registry-setup/registry.crt /tmp/
+scp fedora@k8s-cp:~/Licenta/server/vscode-manager-src/vscode.crt /tmp/
+scp fedora@k8s-cp:~/Licenta/server/learning-platform/platform.crt /tmp/
 sudo cp /tmp/{registry,vscode,platform}.crt /etc/pki/ca-trust/source/anchors/
 sudo update-ca-trust
 ```
 
-Smoke tests from the laptop:
+Smoke tests:
 
 ```bash
 curl https://registry.k8s.local/v2/_catalog
-curl -k https://vscode.k8s.local/             # vscode-manager UI
-curl -k https://platform.k8s.local/           # learning platform
+curl -k https://vscode.k8s.local/
+curl -k https://platform.k8s.local/
 ```
 
-Open `https://platform.k8s.local` in a browser and log in as
-`admin@example.com` with the password printed back in step 8.2.
+Then open `https://platform.k8s.local` in a browser. Log in as
+`admin@example.com` with the password from §8.2.
+
+> TLS hostname validation here is by **DNS SAN** (e.g.
+> `DNS:registry.k8s.local`). The `IP:10.10.10.50` SAN in the cert won't
+> match the floating IP, but it's not consulted — `/etc/hosts` maps the
+> hostname to the floating IP, and the TLS handshake validates the DNS
+> name, not the IP.
 
 ---
 
@@ -634,60 +660,33 @@ buildah bud -f frontend/Dockerfile \
 buildah push platform-frontend:latest docker://registry.k8s.local/platform-frontend:latest
 kubectl rollout restart deployment/platform-frontend
 
-# Tear it all down (keeps the cluster, removes the apps)
+# Tear apps down (keeps the cluster)
 kubectl delete -f k8s-manifests/platform.yaml
 kubectl delete secret platform-tls platform-secrets
 
 # Tear OpenStack resources down (laptop)
 for s in k8s-cp k8s-w1 k8s-w2; do openstack --insecure server delete $s; done
-for p in k8s-cp-port k8s-w1-port k8s-w2-port; do openstack --insecure port delete $p; done
+openstack --insecure floating ip list -f value -c "Floating IP Address" \
+  | xargs -n1 openstack --insecure floating ip delete
 openstack --insecure router remove subnet k8s-router k8s-subnet
 openstack --insecure router delete k8s-router
 openstack --insecure subnet delete k8s-subnet
 openstack --insecure network delete k8s-net
-openstack --insecure security group delete k8s-sg
 openstack --insecure keypair delete k8s-key
 ```
 
 ---
 
-## Appendix A — Floating IP fallback
-
-If the VPN does **not** route 10.10.10.0/24 (test with
-`ping 10.10.10.10` from the laptop after step 1.5; if it fails, you need
-this), attach a floating IP to the control-plane node:
-
-```bash
-FIP=$(openstack --insecure floating ip create ext-net -f value -c floating_ip_address)
-openstack --insecure server add floating ip k8s-cp $FIP
-echo "Floating IP: $FIP"
-```
-
-Then:
-
-- SSH to the cp via `$FIP` instead of `10.10.10.10`.
-- Allocate a second floating IP and attach it to `k8s-w1`, then add
-  `${FIP_w1} registry.k8s.local vscode.k8s.local platform.k8s.local` to
-  the laptop's `/etc/hosts` instead of `10.10.10.50`.
-- Note this only works if the ingress controller pod is also pinned to
-  `k8s-w1`:
-  ```bash
-  kubectl -n ingress-nginx patch deploy ingress-nginx-controller \
-    -p '{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/hostname":"k8s-w1"}}}}}'
-  ```
-
----
-
-## Appendix B — Things that commonly go wrong
+## Appendix A — Things that commonly go wrong
 
 | Symptom                                                              | Fix                                                                                                        |
 |----------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------|
 | `openstack ... SSL: CERTIFICATE_VERIFY_FAILED`                       | Internal CA on non-keystone endpoints — use `--insecure` or trust `/etc/pki/ca-trust/source/anchors/<ca>.crt`. |
-| `EXTERNAL-IP` of ingress stuck on `<pending>`                        | MetalLB speaker logs will say "no addresses available" → wrong namespace, or `allowed-address-pairs` missing on the Neutron ports (step 1.4). |
-| Ingress IP shows but laptop can't reach it                           | Port-security: re-verify `openstack --insecure port show k8s-w1-port -c allowed_address_pairs` contains the .50–.59 range. |
-| Pod stuck in `ImagePullBackOff` from `registry.k8s.local`            | Cert not trusted on the node the pod landed on — re-run step 6.1 there and `sudo systemctl restart crio`. |
-| CoreDNS pods `CrashLoopBackOff`                                      | Re-check step 5.2 was applied; on Ubuntu cloud images systemd-resolved is **not** running by default so the original `/etc/systemd/resolved.conf.d/stub-listener.conf` workaround from setup.md is unnecessary. |
-| `kubeadm join` fails with "connection refused" on 6443               | Workers couldn't reach `k8s-cp:6443` — check the SG east-west rules from step 1.3.                          |
+| SSH to fixed IP gets "Connection refused" but ping works             | Don't go via the fixed IP at all on this cloud — use the floating IP attached in §1.6.                    |
+| `EXTERNAL-IP` of ingress stuck on `<pending>`                        | MetalLB has no IPs from the pool to give — check `kubectl -n metallb-system get ipaddresspool default-pool`. |
+| Ingress IP shows but laptop can't reach it through the FIP           | `port_security_enabled` got flipped to `False`, or the allowed-address-pairs are missing on `k8s-w1`'s port. Re-run §1.5 for that port. |
+| Pod stuck in `ImagePullBackOff` from `registry.k8s.local`            | Cert not trusted on the node the pod landed on — re-run §6.1 there and `sudo systemctl restart crio`.     |
+| CoreDNS pods `CrashLoopBackOff`                                      | Apply the `/etc/systemd/resolved.conf.d/stub-listener.conf` workaround from setup.md §2.7 on every node.   |
+| `kubeadm join` fails with "connection refused" on 6443               | Workers couldn't reach `k8s-cp:6443` — east-west SG rule from §1.3 missing.                                |
 | `platform-db` pod `Pending` forever                                  | Default StorageClass not set (`kubectl get sc`) — re-run §5.1.                                             |
-| vscode-server build job OOMs                                         | Workers are 8 GB. Edit the Job to set memory limits, or use a nodeSelector to pin builds to the cp (16 GB).|
-| Cloud-init `runcmd` doesn't fire                                     | First-boot only: `sudo cloud-init clean --logs && sudo cloud-init init && sudo cloud-init modules --mode=final`. |
+| vscode-server build job OOMs                                         | Workers are 8 GB. Add a nodeSelector to pin builds to `k8s-cp` (16 GB).                                    |
