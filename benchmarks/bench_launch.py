@@ -40,7 +40,8 @@ async def launch_and_time(client: httpx.AsyncClient, image: str, user_id: str):
     r.raise_for_status()
     body = r.json()
     instance_id = body["instance_id"]
-    url = body["url"]
+    token       = body["access_token"]
+    url         = f"{PLATFORM}/instances/{instance_id}/?tkn={token}&folder=/workspace"
     t_api = time.monotonic()
 
     t_pod = None
