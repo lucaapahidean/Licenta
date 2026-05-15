@@ -546,6 +546,12 @@ exec "$CODE_BIN" serve-web \\
                 ),
                 spec=client.V1PodSpec(
                     init_containers=init_containers or None,
+                    host_aliases=[
+                        client.V1HostAlias(
+                            ip="127.0.0.1",
+                            hostnames=["update.code.visualstudio.com"],
+                        ),
+                    ],
                     containers=[
                         client.V1Container(
                             name="main",
