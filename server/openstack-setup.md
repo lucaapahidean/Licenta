@@ -350,11 +350,12 @@ kubectl get nodes -o wide
 #   k8s-cp.novalocal   Ready   control-plane
 #   k8s-w1.novalocal   Ready   <none>
 #   k8s-w2.novalocal   Ready   <none>
-
-# Allow MetalLB / ingress to schedule on the workers
-kubectl label node k8s-w1.novalocal node.kubernetes.io/exclude-from-external-load-balancers-
-kubectl label node k8s-w2.novalocal node.kubernetes.io/exclude-from-external-load-balancers-
 ```
+
+The control-plane taint (NoSchedule) is already in place from `kubeadm init`,
+and the `node.kubernetes.io/exclude-from-external-load-balancers` label only
+exists on control-plane nodes, so MetalLB will naturally only pick worker
+nodes to advertise from. Nothing to do here.
 
 > **Node naming**: every later `nodeSelector: kubernetes.io/hostname` in this
 > runbook needs the FQDN (`k8s-w1.novalocal`, not `k8s-w1`). If you'd rather
