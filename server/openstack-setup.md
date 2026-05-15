@@ -165,7 +165,7 @@ done
 ### 1.5 Allowed-address-pairs — for MetalLB
 
 Now that Nova has created the ports, add the MetalLB pool as allowed
-address pairs on each one. This keeps `port_security_enabled: True`.
+address pairs on each one.
 
 ```bash
 for n in cp w1 w2; do
@@ -176,11 +176,20 @@ for n in cp w1 w2; do
     --allowed-address ip-address=10.10.10.56/30
 done
 
-# Verify — port_security_enabled should be True
+# Verify the pairs are set
 openstack --insecure port show \
   "$(openstack --insecure port list --server k8s-cp --network k8s-net -f value -c ID)" \
   -c port_security_enabled -c allowed_address_pairs
 ```
+
+> **Note**: On this cloud, setting `allowed-address-pairs` flips
+> `port_security_enabled` to `False` whether you do it at create time or
+> after. We can't get the "port-security on AND custom pairs" combo —
+> Neutron treats this implementation as mutually exclusive. That's fine:
+> port-security off only matters for the *external → fixed-IP* TCP path
+> (which is why SSH from your laptop must use the floating IP in §1.6
+> instead of the fixed IP). East-west between nodes on the fixed IPs is
+> unaffected, so kubeadm join, etcd, kubelet, and Flannel all work.
 
 (`10.10.10.50/29` covers `.48-.55`; `10.10.10.56/30` covers `.56-.59`. Together
 they cover the entire `.50-.59` MetalLB pool.)
