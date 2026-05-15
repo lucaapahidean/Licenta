@@ -392,45 +392,50 @@ kubectl edit cm coredns -n kube-system
 kubectl -n kube-system rollout restart deployment coredns
 ```
 
-### 5.3 MetalLB
+### 5.3 MetalLB — skipped on OpenStack
+
+On this cloud we use `hostNetwork: true` on the ingress controller (§5.4)
+because OpenStack floating IPs DNAT to the port's fixed IP, not to MetalLB's
+advertised IP. That makes MetalLB unnecessary for ingress and there are no
+other LoadBalancer services in the platform, so skip installing it.
+
+Clone the repo onto `k8s-cp` (needed for the manifests later):
 
 ```bash
-kubectl apply -f https://raw.githubusercontent.com/metallb/metallb/v0.15.2/config/manifests/metallb-native.yaml
-kubectl wait --namespace metallb-system --for=condition=ready pod \
-  --selector=app=metallb --timeout=120s
-
-# Clone the repo onto k8s-cp first
 git clone https://github.com/lucaapahidean/Licenta.git ~/Licenta
 cd ~/Licenta/server
-
-kubectl apply -f k8s-manifests/metallb-config.yaml
-kubectl get ipaddresspools,l2advertisements -n metallb-system
+git checkout claude/deploy-openstack-k8s-xae2M   # the runbook lives on this branch
 ```
 
-> **OpenStack gotcha — verify**:
-> `allowed-address-pairs` on the Neutron ports (step 1.5) is what lets
-> MetalLB's gratuitous ARPs leave the hypervisor. If the ingress service in
-> step 5.4 keeps `<pending>` or its IP isn't reachable from a pod, re-check:
-> ```bash
-> openstack --insecure port show \
->   "$(openstack --insecure port list --server k8s-w1 --network k8s-net -f value -c ID)" \
->   -c allowed_address_pairs -c port_security_enabled
-> ```
+> If you ever add a `type: LoadBalancer` service later and need MetalLB, the
+> manifest is preserved at `k8s-manifests/metallb-config.yaml`; install
+> MetalLB itself with the upstream `metallb-native.yaml` and apply that file.
+> But it won't help the ingress controller for the reason above.
 
-### 5.4 NGINX Ingress — pinned to `k8s-w1`
+### 5.4 NGINX Ingress — hostNetwork on `k8s-w1`
 
-We pin the ingress controller to `k8s-w1` so the **floating IP attached
-to k8s-w1** consistently routes browser traffic to the right node.
+OpenStack floating IPs DNAT to the **port's fixed IP**, not to whatever IP
+MetalLB advertises. So if we left ingress on a MetalLB-assigned 10.10.10.50,
+laptop traffic would arrive at the worker's 10.10.10.20 and find nothing
+listening. The fix is `hostNetwork: true`: ingress binds directly to the
+host's network interface, so it answers on whichever IP the floating IP
+points to. MetalLB stops being load-bearing.
+
+We still pin to `k8s-w1` so the floating IP attached to that node is the
+single browser-facing entry point.
 
 ```bash
 kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.13.3/deploy/static/provider/baremetal/deploy.yaml
-kubectl patch svc ingress-nginx-controller -n ingress-nginx \
-  -p '{"spec":{"type":"LoadBalancer"}}'
-kubectl -n ingress-nginx patch deploy ingress-nginx-controller \
-  -p '{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/hostname":"k8s-w1.novalocal"}}}}}'
 
-kubectl get svc -n ingress-nginx ingress-nginx-controller -w
-# Wait for EXTERNAL-IP=10.10.10.50
+# Pin to k8s-w1 + switch to hostNetwork
+kubectl -n ingress-nginx patch deploy ingress-nginx-controller --type='json' -p='[
+  {"op": "add",     "path": "/spec/template/spec/hostNetwork", "value": true},
+  {"op": "replace", "path": "/spec/template/spec/dnsPolicy",   "value": "ClusterFirstWithHostNet"},
+  {"op": "add",     "path": "/spec/template/spec/nodeSelector", "value": {"kubernetes.io/hostname":"k8s-w1.novalocal"}}
+]'
+
+kubectl -n ingress-nginx rollout status deploy/ingress-nginx-controller
+kubectl -n ingress-nginx get pods -o wide   # pod IP should equal k8s-w1's host IP (10.10.10.20)
 ```
 
 ---
