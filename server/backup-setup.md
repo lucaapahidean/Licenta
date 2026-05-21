@@ -136,7 +136,7 @@ spec:
       restartPolicy: Never
       containers:
       - name: mc
-        image: minio/mc:latest
+        image: quay.io/minio/mc:latest
         command:
         - /bin/sh
         - -c
@@ -232,7 +232,7 @@ spec:
       restartPolicy: Never
       containers:
       - name: mc
-        image: minio/mc:latest
+        image: quay.io/minio/mc:latest
         command:
         - /bin/sh
         - -c
