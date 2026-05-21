@@ -22,7 +22,7 @@ kubectl -n kube-system wait --for=condition=available deploy/metrics-server --ti
 kubectl top nodes   # smoke test
 
 # Python deps
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
 pip install httpx urllib3
 
