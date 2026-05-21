@@ -1,0 +1,77 @@
+# ═══════════════════════════════════════════════════════════════
+#  Off-cluster mirror — pushes the MinIO `velero` bucket to a remote
+#  target via rclone, so the most recent Velero backup is preserved
+#  even if the entire cluster is lost.
+#
+#  This manifest is target-agnostic: rclone reads its remote
+#  definitions from two Secrets you create out-of-band (see
+#  backup-setup.md §5). Swap the target by replacing those Secrets;
+#  the CronJob itself never changes.
+#
+#  Required Secrets in the `minio` namespace:
+#    rclone-config       — key `rclone.conf` with [src] and [dst]
+#                          remote definitions.
+#    rclone-credentials  — optional, holds e.g. an SSH private key
+#                          referenced from rclone.conf by an absolute
+#                          path under /credentials.
+#
+#  Apply:
+#    kubectl apply -f backup-mirror-cronjob.yaml
+# ═══════════════════════════════════════════════════════════════
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup-mirror
+  namespace: minio
+  labels:
+    app: backup-mirror
+spec:
+  schedule: "30 3 * * *"          # 03:30 UTC — runs 90 minutes after Velero's 02:00.
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 7200    # Mirror should finish in <2h on a course-sized backup.
+      template:
+        metadata:
+          labels:
+            app: backup-mirror
+        spec:
+          restartPolicy: OnFailure
+          containers:
+          - name: rclone
+            image: rclone/rclone:1.69
+            command:
+            - /bin/sh
+            - -ec
+            - |
+              echo "Mirror started at $(date -Iseconds)"
+              rclone --config /config/rclone.conf \
+                sync src:velero dst:velero-mirror \
+                --transfers 4 --checkers 8 --stats 30s
+              echo "Mirror finished at $(date -Iseconds)"
+            volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: credentials
+              mountPath: /credentials
+              readOnly: true
+            resources:
+              requests:
+                cpu: 100m
+                memory: 128Mi
+              limits:
+                cpu: "1"
+                memory: 512Mi
+          volumes:
+          - name: config
+            secret:
+              secretName: rclone-config
+          - name: credentials
+            secret:
+              secretName: rclone-credentials
+              optional: true
+              defaultMode: 0400

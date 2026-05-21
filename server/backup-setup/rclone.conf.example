@@ -1,0 +1,68 @@
+# ─────────────────────────────────────────────────────────────────
+# rclone configuration used by the backup-mirror CronJob.
+#
+# Two remotes are required:
+#   src — pointing at the in-cluster MinIO bucket Velero writes to.
+#   dst — pointing at wherever the off-cluster archive lives.
+#
+# Pick ONE of the [dst] examples below, edit the values, and delete
+# the others. Then create it as a Kubernetes Secret:
+#
+#   kubectl create secret generic rclone-config -n minio \
+#     --from-file=rclone.conf=./rclone.conf
+#
+# If the [dst] you choose needs auxiliary credentials (SSH private
+# key for SFTP, GCP service-account JSON, etc.), put those in the
+# `rclone-credentials` Secret and reference them from this file
+# using absolute paths under /credentials, e.g. /credentials/id_ed25519.
+#
+#   kubectl create secret generic rclone-credentials -n minio \
+#     --from-file=id_ed25519=/path/to/private_key
+# ─────────────────────────────────────────────────────────────────
+
+# --- src: in-cluster MinIO ---------------------------------------
+[src]
+type = s3
+provider = Minio
+endpoint = http://minio.minio.svc:9000
+access_key_id = minioadmin
+secret_access_key = REPLACE_ME_WITH_MINIO_ROOT_PASSWORD
+region = us-east-1
+force_path_style = true
+
+# --- dst (option A): SFTP/SSH to an off-cluster host -------------
+# Useful when you have a separate VM (or your laptop with a static
+# inbound route from the cluster) that holds long-term archives.
+# Generate an SSH keypair, install the public key on the target
+# host, and put the private key in the `rclone-credentials` Secret
+# under the key referenced by `key_file` below.
+[dst]
+type = sftp
+host = REPLACE_ME.example.com
+user = backup
+port = 22
+key_file = /credentials/id_ed25519
+shell_type = unix
+md5sum_command = md5sum
+sha1sum_command = sha1sum
+
+# --- dst (option B): another S3-compatible service ---------------
+# AWS S3, Backblaze B2, Cloudflare R2, Wasabi, or a second MinIO.
+# Comment out option A and uncomment this block to use.
+#
+# [dst]
+# type = s3
+# provider = AWS               # or Other / Minio / B2 / etc.
+# endpoint =                   # set for non-AWS; leave blank for AWS
+# access_key_id = REPLACE_ME
+# secret_access_key = REPLACE_ME
+# region = eu-central-1
+# acl = private
+
+# --- dst (option C): WebDAV (e.g. Nextcloud) ---------------------
+# [dst]
+# type = webdav
+# url = https://nextcloud.example.com/remote.php/dav/files/USER/
+# vendor = nextcloud
+# user = REPLACE_ME
+# pass = REPLACE_ME            # produced by: rclone obscure <password>

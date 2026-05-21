@@ -1,0 +1,39 @@
+# ═══════════════════════════════════════════════════════════════
+#  Velero — daily backup schedule for platform-relevant namespaces.
+#
+#  Velero itself is installed via the `velero` CLI; see
+#  backup-setup.md §4. Apply this Schedule once the velero namespace
+#  and CRDs exist.
+#
+#  Apply:
+#    kubectl apply -f velero-schedule.yaml
+#
+#  Trigger a one-off backup outside the schedule:
+#    velero backup create manual-$(date +%Y%m%d-%H%M) \
+#      --from-schedule=daily-platform --wait
+# ═══════════════════════════════════════════════════════════════
+apiVersion: velero.io/v1
+kind: Schedule
+metadata:
+  name: daily-platform
+  namespace: velero
+spec:
+  schedule: "0 2 * * *"           # 02:00 UTC, every day
+  template:
+    includedNamespaces:
+    - default                     # platform-{backend,frontend,db}, vscode-manager,
+                                  # vscode-server instances, evaluations PVC, per-user
+                                  # shared PVCs.
+    - registry                    # docker-registry deployment + its hostPath PV.
+    - ingress-nginx               # ingress controller + the TLS secrets routing to it.
+    excludedNamespaces:
+    - minio                       # Backing store — backing it up to itself is a loop.
+    - velero                      # Velero state is recreated on (re)install.
+    - kube-system
+    - kube-public
+    - kube-node-lease
+    - local-path-storage
+    defaultVolumesToFsBackup: true  # File-level PV backup (Kopia), independent of CSI.
+    snapshotMoveData: false
+    ttl: "720h0m0s"                 # 30 days. Velero garbage-collects expired backups.
+    storageLocation: default
