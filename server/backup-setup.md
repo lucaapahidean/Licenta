@@ -9,10 +9,8 @@ local libvirt cluster from `../setup.md` and on the OpenStack cluster from
 
 ## What this guide protects
 
-The supervisor's requirement — *"persistența datelor și soluții de backup și
-recuperare a configurațiilor și a datelor critice"* — splits into two
-concerns. Persistence (data survives pod and node restarts) is already
-provided by `local-path-provisioner`. This guide adds the second:
+Persistence (data surviving pod and node restarts) is already provided by
+`local-path-provisioner`. This guide adds the orthogonal concern:
 **point-in-time backups of configurations and critical data, plus a
 documented recovery path.**
 
