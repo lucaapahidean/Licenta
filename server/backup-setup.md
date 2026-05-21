@@ -117,19 +117,40 @@ kubectl -n minio rollout status deploy/minio
 
 ### 3.3 Create the `velero` bucket
 
-The bucket can be created via the MinIO console or, more simply, with
-`mc` (the MinIO client) running as a one-shot pod:
+We use a short-lived Kubernetes Job rather than `kubectl run -i`, because
+the latter races on attach when the inner command is short-lived (mc
+finishes in ~1 s, kubectl times out trying to attach to an already-gone
+pod and prints a misleading error).
 
 ```bash
-kubectl run mc -n minio --rm -i --restart=Never \
-  --image=minio/mc:latest --command -- /bin/sh -c "
-    mc alias set local http://minio:9000 minioadmin '${MINIO_PASSWORD}' &&
-    mc mb -p local/velero &&
-    mc ls local/
-  "
+kubectl apply -f - <<EOF
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-init-bucket
+  namespace: minio
+spec:
+  ttlSecondsAfterFinished: 60
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: mc
+        image: minio/mc:latest
+        command:
+        - /bin/sh
+        - -c
+        - |
+          mc alias set local http://minio:9000 minioadmin '${MINIO_PASSWORD}' &&
+          mc mb -p local/velero &&
+          mc ls local/
+EOF
+
+kubectl -n minio wait --for=condition=complete --timeout=300s job/minio-init-bucket
+kubectl -n minio logs job/minio-init-bucket
 ```
 
-You should see `velero/` listed.
+Last log line should show `[…] velero/`.
 
 ---
 
@@ -195,14 +216,33 @@ velero backup logs initial-verify | tail -40
 ```
 
 `Phase: Completed` and a non-zero number of items backed up — you're good.
-Cross-check by listing the MinIO bucket:
+Cross-check by listing the MinIO bucket via another short-lived Job:
 
 ```bash
-kubectl run mc -n minio --rm -i --restart=Never \
-  --image=minio/mc:latest --command -- /bin/sh -c "
-    mc alias set local http://minio:9000 minioadmin '${MINIO_PASSWORD}' >/dev/null &&
-    mc ls --recursive local/velero/ | head -40
-  "
+kubectl apply -f - <<EOF
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-list-velero
+  namespace: minio
+spec:
+  ttlSecondsAfterFinished: 60
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: mc
+        image: minio/mc:latest
+        command:
+        - /bin/sh
+        - -c
+        - |
+          mc alias set local http://minio:9000 minioadmin '${MINIO_PASSWORD}' >/dev/null &&
+          mc ls --recursive local/velero/ | head -40
+EOF
+
+kubectl -n minio wait --for=condition=complete --timeout=120s job/minio-list-velero
+kubectl -n minio logs job/minio-list-velero
 ```
 
 You should see `backups/initial-verify/...` and `kopia/...` keys.
