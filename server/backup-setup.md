@@ -36,10 +36,10 @@ Two cluster-internal components and one off-cluster store:
   (Kopia file-level copies, so the storage class underneath does not
   matter).
 - **Off-cluster mirror** — an `rclone`-based `CronJob` that runs after each
-  Velero backup completes and copies MinIO's `velero` bucket to a remote
-  target you control (SFTP host, second S3, WebDAV — your choice). Even a
-  total cluster loss is recoverable because the most recent Velero archive
-  is sitting on a system independent of the cluster.
+  Velero backup completes and copies MinIO's `velero` bucket to an Amazon
+  S3 bucket. S3 is independent of any Kubernetes infrastructure we
+  control, so a total cluster loss is recoverable from the archive that
+  S3 retains.
 
 ```
    ┌──────────────────────────────────────────────────────────┐
@@ -65,8 +65,8 @@ Two cluster-internal components and one off-cluster store:
                                                  │
                                                  ▼
                                 ┌────────────────────────────────┐
-                                │  Off-cluster target            │
-                                │  (SFTP / S3 / B2 / WebDAV / …) │
+                                │  Amazon S3 bucket              │
+                                │  (versioned, SSE-AES256)       │
                                 └────────────────────────────────┘
 ```
 
@@ -211,13 +211,76 @@ You should see `backups/initial-verify/...` and `kopia/...` keys.
 
 ---
 
-## 5. Configure the off-cluster mirror
+## 5. Configure the off-cluster mirror (Amazon S3)
 
-The mirror CronJob pushes MinIO's `velero` bucket to a destination you control.
-Pick one of the three patterns below — they all use the same manifest, the
-only difference is what `rclone.conf` says.
+The mirror CronJob pushes MinIO's `velero` bucket to an Amazon S3 bucket
+on a schedule. S3 is the only target supported by this guide; it gives
+us 99.999999999 % object durability and is the same product across
+regions, so the runbook is identical for every deployment.
 
-### 5.1 Author your rclone.conf
+### 5.1 Create the S3 bucket and a scoped IAM user
+
+On any machine with the AWS CLI configured against the target account:
+
+```bash
+BUCKET=licenta-platform-backup-$(date +%Y%m)   # pick something globally unique
+REGION=eu-central-1                            # pick the region nearest your cluster
+
+aws s3api create-bucket --bucket "${BUCKET}" --region "${REGION}" \
+  --create-bucket-configuration LocationConstraint="${REGION}"
+
+aws s3api put-public-access-block --bucket "${BUCKET}" \
+  --public-access-block-configuration \
+  BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+
+aws s3api put-bucket-versioning --bucket "${BUCKET}" \
+  --versioning-configuration Status=Enabled
+
+aws s3api put-bucket-encryption --bucket "${BUCKET}" \
+  --server-side-encryption-configuration \
+  '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+```
+
+Versioning gives you a defence against accidental deletes; default
+encryption means objects are encrypted at rest even though TLS-in-flight
+is already provided by AWS.
+
+Then create a dedicated IAM user for the CronJob — credentials with
+**only** the permissions this one workload needs:
+
+```bash
+aws iam create-user --user-name licenta-backup-writer
+
+cat > /tmp/policy.json <<EOF
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+      "Resource": "arn:aws:s3:::${BUCKET}"
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::${BUCKET}/*"
+    }
+  ]
+}
+EOF
+
+aws iam put-user-policy --user-name licenta-backup-writer \
+  --policy-name licenta-backup-writer-policy \
+  --policy-document file:///tmp/policy.json
+
+aws iam create-access-key --user-name licenta-backup-writer
+# Note the AccessKeyId and SecretAccessKey from the output — they go
+# into rclone.conf in §5.2.
+
+rm /tmp/policy.json
+```
+
+### 5.2 Author rclone.conf
 
 ```bash
 cd ~/Licenta/server/backup-setup
@@ -225,32 +288,31 @@ cp rclone.conf.example rclone.conf
 ${EDITOR:-vi} rclone.conf
 ```
 
-The file has three `[dst]` templates — keep ONE and delete the others.
+Replace, in order:
 
-| Option | When to use it                                                         | Extra Secret needed?       |
-|--------|------------------------------------------------------------------------|----------------------------|
-| A — SFTP   | You have a separate VM (or your laptop with inbound 22) that holds the archive | Yes, the SSH private key |
-| B — S3     | You have any S3-compatible service (AWS, B2, R2, Wasabi, another MinIO) | No (creds live in rclone.conf) |
-| C — WebDAV | You're pushing to Nextcloud / ownCloud                                 | No                         |
+1. `REPLACE_ME_WITH_MINIO_ROOT_PASSWORD` in the `[src]` block — same value
+   you saved as `MINIO_PASSWORD` in §3.1.
+2. `REPLACE_ME_WITH_AWS_ACCESS_KEY_ID` and `REPLACE_ME_WITH_AWS_SECRET_ACCESS_KEY`
+   in the `[dst]` block — from the `aws iam create-access-key` output above.
+3. The `region` line if your bucket is not in `eu-central-1`.
 
-Always replace `REPLACE_ME_WITH_MINIO_ROOT_PASSWORD` in the `[src]` block with
-the same `MINIO_PASSWORD` from §3.1.
-
-### 5.2 Create the Secret(s)
+### 5.3 Create the Secret and ConfigMap
 
 ```bash
+# The rclone.conf as a Secret
 kubectl create secret generic rclone-config -n minio \
   --from-file=rclone.conf=./rclone.conf
 
-# Only if you chose option A (SFTP):
-kubectl create secret generic rclone-credentials -n minio \
-  --from-file=id_ed25519=/path/to/your/private_key
+# Tell the CronJob which bucket to write to
+kubectl -n minio create configmap backup-mirror-config \
+  --from-literal=DST="${BUCKET}" \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+# Wipe the file from disk now that it's in a Secret
+shred -u rclone.conf
 ```
 
-Make sure the destination host already has the matching public key in
-`~/.ssh/authorized_keys` for the `user` named in `rclone.conf`.
-
-### 5.3 Apply the CronJob and smoke-test it
+### 5.4 Apply the CronJob and smoke-test it
 
 ```bash
 cd ~/Licenta/server
@@ -262,9 +324,15 @@ kubectl -n minio logs -f -l job-name=backup-mirror-manual
 kubectl -n minio get jobs
 ```
 
-Last log line should report a successful sync. SSH into the destination host
-(or browse the destination S3 bucket / WebDAV folder) and confirm a
-`velero-mirror/` tree appeared.
+Last log line should report a successful sync. Confirm from outside the
+cluster:
+
+```bash
+aws s3 ls "s3://${BUCKET}/" --recursive | head -20
+```
+
+You should see `backups/initial-verify/...` and `kopia/...` keys mirrored
+from MinIO.
 
 ---
 
@@ -301,53 +369,68 @@ kubectl scale deploy/platform-backend --replicas=1
 kubectl rollout status deploy/platform-backend
 ```
 
-### 6.2 Full disaster recovery — fresh cluster from off-cluster archive
+### 6.2 Full disaster recovery — fresh cluster from S3 archive
 
-Use this after a total loss of the original cluster.
+Use this after a total loss of the original cluster. Because the archive
+lives in S3 — which is independent of any Kubernetes you control — we
+skip the MinIO indirection entirely on restore and point Velero
+directly at the S3 bucket.
 
 1. **Stand up a new cluster** following `../openstack-setup.md` (or
    `../setup.md` for libvirt) through the end of section 5 — i.e. you have
    a Kubernetes cluster with networking, ingress, local-path storage, but
    none of the platform apps deployed.
 
-2. **Restore the MinIO archive from the off-cluster mirror**:
+2. **Install the Velero CLI** on `k8s-cp` (§2 of this guide).
+
+3. **Compose a Velero credentials file** that points at S3 instead of
+   MinIO:
 
    ```bash
-   # On any machine that already has rclone configured for the mirror
-   # destination, copy the archive somewhere accessible from k8s-cp:
-   rclone --config rclone.conf sync dst:velero-mirror /tmp/velero-archive
-
-   # Then push it back into a fresh MinIO instance on the new cluster.
-   # Deploy MinIO on the new cluster (§3), then:
-   kubectl run mc -n minio --rm -i --restart=Never \
-     --image=minio/mc:latest \
-     --command -- /bin/sh -c "
-       mc alias set local http://minio:9000 minioadmin '${MINIO_PASSWORD}' &&
-       mc mirror /local-archive local/velero
-     " \
-     --overrides='{"spec":{"containers":[{"name":"mc","image":"minio/mc:latest","command":["..."],"volumeMounts":[{"name":"a","mountPath":"/local-archive"}]}],"volumes":[{"name":"a","hostPath":{"path":"/tmp/velero-archive"}}]}}'
+   cat > /tmp/credentials-velero-s3 <<EOF
+   [default]
+   aws_access_key_id=<licenta-backup-writer access key>
+   aws_secret_access_key=<licenta-backup-writer secret>
+   EOF
    ```
 
-   (The one-liner above is workable but inelegant; in practice
-   `kubectl cp` the archive into a temporary pod with the bucket
-   mounted, or run a fresh `rclone` Job whose `[src]` is the off-cluster
-   archive and `[dst]` is the fresh MinIO. Either way the goal is the
-   same: the new MinIO ends up holding the same backup objects the lost
-   cluster's MinIO had.)
+   The same IAM user that was writing the mirror has read access to the
+   bucket, so it works as a restore credential too.
 
-3. **Install Velero on the new cluster** (§4) pointing at the freshly
-   populated MinIO.
-
-4. **Restore everything**:
+4. **Install Velero pointing at S3 directly**:
 
    ```bash
+   BUCKET=<the bucket name from §5.1>
+   REGION=<the region from §5.1>
+
+   velero install \
+     --provider aws \
+     --plugins velero/velero-plugin-for-aws:v1.13.0 \
+     --bucket "${BUCKET}" \
+     --secret-file /tmp/credentials-velero-s3 \
+     --use-volume-snapshots=false \
+     --use-node-agent \
+     --uploader-type=kopia \
+     --default-volumes-to-fs-backup \
+     --backup-location-config region="${REGION}"
+   shred -u /tmp/credentials-velero-s3
+
+   kubectl -n velero rollout status deploy/velero
+   kubectl -n velero rollout status daemonset/node-agent
+   velero backup-location get        # PHASE=Available
+   ```
+
+5. **Restore everything**:
+
+   ```bash
+   velero backup get | head            # confirm the archive is visible
    LATEST=$(velero backup get -o name | head -1 | cut -d/ -f2)
    velero restore create disaster-$(date +%s) \
-     --from-backup ${LATEST} \
+     --from-backup "${LATEST}" \
      --wait
    ```
 
-5. **Verify**:
+6. **Verify**:
 
    ```bash
    kubectl get pods -A | grep -v Running
@@ -357,6 +440,10 @@ Use this after a total loss of the original cluster.
    Both should be empty / `200` respectively. Log in to the platform with
    the admin credentials that were active at the time of the backup — they
    were restored along with the `platform-secrets` Secret.
+
+7. **(Optional) Re-establish the steady-state backup pipeline** on the
+   new cluster by following §§3–5 again so the in-cluster MinIO is
+   populated and the daily S3 mirror resumes from the new cluster.
 
 ### 6.3 Validating restores periodically
 
@@ -417,6 +504,7 @@ a self-reference.
 | Backup status is `PartiallyFailed`                                               | `velero backup describe <name> --details` and `velero backup logs <name>`. Usual cause is a PV whose pod was missing when the snapshot ran. |
 | Restore lands a PVC but the pod stays Pending                                    | The PV's `nodeAffinity` may not match any current node (local-path stamps the original hostname). Edit the PV or delete it and let the restore recreate it on the new cluster. |
 | `mc` complains "Access Denied" creating the bucket                               | The `MINIO_ROOT_PASSWORD` env var didn't reach the pod. `kubectl -n minio describe pod -l app=minio` and confirm `envFrom: minio-root` is wired up. |
-| Mirror CronJob log: `failed to open `/credentials/id_ed25519`: permission denied`| Ensure the SSH key Secret was created with the default mode 0400 (the manifest sets this) and that `key_file` in `rclone.conf` points at the right filename. |
-| Mirror CronJob log: `couldn't connect SSH: ssh: handshake failed`                | Test the SSH connection manually from a pod: `kubectl run -it --rm probe -n minio --image=rclone/rclone --command -- sh -c "rclone --config /config/rclone.conf lsd dst:"`. Usually a missing entry in the destination's `authorized_keys`, or `StrictHostKeyChecking`. |
+| Mirror CronJob log: `AccessDenied` on `PutObject`                                | The IAM policy in §5.1 didn't apply, or the bucket name in `rclone.conf` / `backup-mirror-config` doesn't match the one in the policy `Resource` ARN. Re-check both. |
+| Mirror CronJob log: `BucketRegionError`                                          | `region` in `[dst]` doesn't match where the bucket actually lives. `aws s3api get-bucket-location --bucket <name>` to find out, then update `rclone.conf` and re-create the Secret. |
+| Mirror CronJob log: `NoSuchBucket`                                               | Bucket name in the `backup-mirror-config` ConfigMap is wrong, or the bucket was never created. `aws s3 ls` from your workstation to verify. |
 | Restore says "namespace already exists" and refuses to overwrite                 | By design — pass `--existing-resource-policy=update` if you really want to overwrite live resources, but for in-place recovery the safe pattern is to delete the broken resource first.|

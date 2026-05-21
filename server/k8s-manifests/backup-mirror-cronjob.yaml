@@ -1,23 +1,27 @@
 # ═══════════════════════════════════════════════════════════════
-#  Off-cluster mirror — pushes the MinIO `velero` bucket to a remote
-#  target via rclone, so the most recent Velero backup is preserved
-#  even if the entire cluster is lost.
+#  Off-cluster mirror — pushes the MinIO `velero` bucket to an
+#  Amazon S3 bucket via rclone, so the most recent Velero backup
+#  is preserved even if the entire cluster is lost.
 #
-#  This manifest is target-agnostic: rclone reads its remote
-#  definitions from two Secrets you create out-of-band (see
-#  backup-setup.md §5). Swap the target by replacing those Secrets;
-#  the CronJob itself never changes.
-#
-#  Required Secrets in the `minio` namespace:
-#    rclone-config       — key `rclone.conf` with [src] and [dst]
-#                          remote definitions.
-#    rclone-credentials  — optional, holds e.g. an SSH private key
-#                          referenced from rclone.conf by an absolute
-#                          path under /credentials.
+#  Operator-supplied configuration:
+#    Secret    rclone-config         — rclone.conf with [src] and [dst]
+#                                     remotes (see backup-setup.md §5).
+#    ConfigMap backup-mirror-config  — S3 destination bucket name.
 #
 #  Apply:
 #    kubectl apply -f backup-mirror-cronjob.yaml
 # ═══════════════════════════════════════════════════════════════
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backup-mirror-config
+  namespace: minio
+data:
+  # The S3 path (bucket and optional /prefix) where backups are mirrored.
+  # The bucket MUST already exist; rclone will not create it.
+  # Replace before applying.
+  DST: REPLACE_ME_WITH_S3_BUCKET_NAME
+---
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -43,21 +47,24 @@ spec:
           containers:
           - name: rclone
             image: rclone/rclone:1.69
+            env:
+            - name: DST
+              valueFrom:
+                configMapKeyRef:
+                  name: backup-mirror-config
+                  key: DST
             command:
             - /bin/sh
             - -ec
             - |
-              echo "Mirror started at $(date -Iseconds)"
+              echo "Mirror started at $(date -Iseconds) → dst:${DST}"
               rclone --config /config/rclone.conf \
-                sync src:velero dst:velero-mirror \
+                sync src:velero "dst:${DST}" \
                 --transfers 4 --checkers 8 --stats 30s
               echo "Mirror finished at $(date -Iseconds)"
             volumeMounts:
             - name: config
               mountPath: /config
-              readOnly: true
-            - name: credentials
-              mountPath: /credentials
               readOnly: true
             resources:
               requests:
@@ -70,8 +77,3 @@ spec:
           - name: config
             secret:
               secretName: rclone-config
-          - name: credentials
-            secret:
-              secretName: rclone-credentials
-              optional: true
-              defaultMode: 0400
