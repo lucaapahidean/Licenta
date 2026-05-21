@@ -22,7 +22,9 @@ kubectl -n kube-system wait --for=condition=available deploy/metrics-server --ti
 kubectl top nodes   # smoke test
 
 # Python deps
-python3 -m pip install --user httpx urllib3
+python -m venv .venv
+source .venv/bin/activate
+pip install httpx urllib3
 
 # Warm the c-basics image onto BOTH workers so cold-pull doesn't dominate
 # (do this by launching, then deleting, one instance per worker — or just
