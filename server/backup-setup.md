@@ -73,9 +73,9 @@ Two cluster-internal components and one off-cluster store:
 ## 1. Prerequisites
 
 - A running cluster from `../setup.md` or `../openstack-setup.md`.
-- `kubectl` and `helm` on `k8s-cp` (or whichever node you operate from).
+- `kubectl` on `k8s-cp` (or whichever node you operate from).
 - About 30 Gi free on whichever worker `minio-data` lands on.
-- An off-cluster destination of your choice. See §5 for options.
+- An Amazon S3 bucket and a scoped IAM user (created in §5.1).
 
 ---
 
