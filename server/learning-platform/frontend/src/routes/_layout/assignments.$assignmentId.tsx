@@ -132,8 +132,9 @@ function AssignmentDetail() {
   })
 
   const { data: instances } = useQuery({
-    queryKey: ["my-instances"],
-    queryFn: () => api("/api/v1/workspaces/instances"),
+    queryKey: ["my-instances", assignmentId],
+    queryFn: () =>
+      api(`/api/v1/workspaces/instances?assignment_id=${assignmentId}`),
     enabled: isStudent,
   })
 

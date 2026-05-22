@@ -77,6 +77,7 @@ class InstanceSummary(BaseModel):
     instance_id: str
     user_id: str
     image_name: Optional[str] = None
+    assignment_id: Optional[str] = None
     created_at: str
     status: str
 
@@ -541,15 +542,18 @@ exec "$CODE_BIN" serve-web \\
         )
 
     # Create Deployment
+    deployment_labels = {
+        "app": "vscode-server",
+        "instance": instance_id,
+        "user": user_id,
+        "image": safe_name,
+    }
+    if assignment_id:
+        deployment_labels["assignment"] = sanitize_name(assignment_id)
     deployment = client.V1Deployment(
         metadata=client.V1ObjectMeta(
             name=instance_id,
-            labels={
-                "app": "vscode-server",
-                "instance": instance_id,
-                "user": user_id,
-                "image": safe_name,
-            }
+            labels=deployment_labels,
         ),
         spec=client.V1DeploymentSpec(
             replicas=1,
@@ -647,11 +651,16 @@ exec "$CODE_BIN" serve-web \\
     )
 
 @app.get("/instances", response_model=List[InstanceSummary])
-def list_instances(user_id: Optional[str] = None):
+def list_instances(
+    user_id: Optional[str] = None,
+    assignment_id: Optional[str] = None,
+):
     label_selector = "app=vscode-server"
     if user_id:
         label_selector += f",user={user_id}"
-    
+    if assignment_id:
+        label_selector += f",assignment={sanitize_name(assignment_id)}"
+
     deployments = apps_v1_api.list_namespaced_deployment(NAMESPACE, label_selector=label_selector)
     results = []
     for dep in deployments.items:
@@ -675,6 +684,7 @@ def list_instances(user_id: Optional[str] = None):
             instance_id=meta.labels.get("instance"),
             user_id=meta.labels.get("user"),
             image_name=image_name,
+            assignment_id=meta.labels.get("assignment"),
             created_at=get_time_ago(meta.creation_timestamp),
             status=status
         ))
