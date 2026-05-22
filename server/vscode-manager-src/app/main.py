@@ -62,6 +62,7 @@ class VSCodeServerResponse(BaseModel):
 class InstanceSummary(BaseModel):
     instance_id: str
     user_id: str
+    image_name: Optional[str] = None
     created_at: str
     status: str
 
@@ -532,7 +533,8 @@ exec "$CODE_BIN" serve-web \\
             labels={
                 "app": "vscode-server",
                 "instance": instance_id,
-                "user": user_id
+                "user": user_id,
+                "image": safe_name,
             }
         ),
         spec=client.V1DeploymentSpec(
@@ -644,9 +646,21 @@ def list_instances(user_id: Optional[str] = None):
         if dep.status.ready_replicas != dep.spec.replicas:
             status = "Unhealthy/Starting"
 
+        # Prefer the label set at creation; fall back to parsing the container
+        # image reference for older deployments that predate the label.
+        image_name = meta.labels.get("image")
+        if not image_name:
+            try:
+                container_image = dep.spec.template.spec.containers[0].image or ""
+                ref = container_image.rsplit("/", 1)[-1]
+                image_name = ref.split(":", 1)[0] or None
+            except (AttributeError, IndexError):
+                image_name = None
+
         results.append(InstanceSummary(
             instance_id=meta.labels.get("instance"),
             user_id=meta.labels.get("user"),
+            image_name=image_name,
             created_at=get_time_ago(meta.creation_timestamp),
             status=status
         ))

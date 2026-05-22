@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { createFileRoute } from "@tanstack/react-router"
+import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import {
   CheckCircle,
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  Hammer,
   Loader2,
   Pencil,
   Play,
@@ -18,6 +19,7 @@ import {
 import { useEffect, useRef, useState } from "react"
 import { OpenAPI } from "@/client"
 import { MossSection } from "@/components/Assignments/MossSection"
+import { InfoTooltip } from "@/components/Common/InfoTooltip"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -1257,6 +1259,7 @@ function AssignmentSettingsCard({
   assignmentId: string
 }) {
   const qc = useQueryClient()
+  const navigate = useNavigate()
   const { showSuccessToast, showErrorToast } = useCustomToast()
 
   const [editOpen, setEditOpen] = useState(false)
@@ -1353,8 +1356,13 @@ function AssignmentSettingsCard({
         <CardContent>
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <span className="text-sm text-muted-foreground">
+              <span className="text-sm text-muted-foreground inline-flex items-center gap-1.5">
                 Workspace Image
+                <InfoTooltip>
+                  A preconfigured coding environment (compiler, tools, starter
+                  files) that students open in VS Code when they work on this
+                  assignment.
+                </InfoTooltip>
               </span>
               <p className="text-sm font-medium mt-0.5">
                 {assignment.image_name ? (
@@ -1413,7 +1421,14 @@ function AssignmentSettingsCard({
           </DialogHeader>
           <div className="grid gap-4 py-4">
             <div className="grid gap-2">
-              <Label>Workspace Image</Label>
+              <Label className="flex items-center gap-1.5">
+                Workspace Image
+                <InfoTooltip>
+                  A preconfigured coding environment (compiler, tools, starter
+                  files) that students open in VS Code when they work on this
+                  assignment.
+                </InfoTooltip>
+              </Label>
               <div className="relative" ref={comboboxRef}>
                 <Input
                   placeholder="Search images..."
@@ -1460,9 +1475,23 @@ function AssignmentSettingsCard({
                         <p className="px-2 py-3 text-center text-sm text-muted-foreground">
                           {(availableImages as any[] | undefined)?.length
                             ? "No matching images"
-                            : "No images available — build one first"}
+                            : "No images available yet."}
                         </p>
                       )}
+                    </div>
+                    <div className="border-t p-1">
+                      <button
+                        type="button"
+                        className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm text-primary hover:bg-accent cursor-default"
+                        onClick={() => {
+                          setImageDropdownOpen(false)
+                          setEditOpen(false)
+                          navigate({ to: "/workspaces" })
+                        }}
+                      >
+                        <Hammer className="h-3.5 w-3.5" />
+                        Build new image…
+                      </button>
                     </div>
                   </div>
                 )}
@@ -1561,7 +1590,15 @@ function EvalUploadCard({
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">Evaluation Bundle</CardTitle>
+        <CardTitle className="text-base flex items-center gap-1.5">
+          Evaluation Bundle
+          <InfoTooltip>
+            An archive (.tar.gz) holding the test suite and grading scripts the
+            platform runs automatically against each student submission. It
+            should contain a pipeline.json, a tests/ folder, and a scripts/
+            folder.
+          </InfoTooltip>
+        </CardTitle>
         <CardDescription>
           Upload a .tar.gz containing pipeline.json, tests/, and scripts/.
           Points are set automatically from the pipeline's total_points.

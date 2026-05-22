@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { createFileRoute, Link } from "@tanstack/react-router"
-import { Plus, Trash2, UsersRound } from "lucide-react"
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
+import { Hammer, Plus, Trash2, UsersRound } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { OpenAPI } from "@/client"
+import { InfoTooltip } from "@/components/Common/InfoTooltip"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -47,6 +48,7 @@ const apiFetch = (path: string, opts?: RequestInit) =>
 function CourseDetail() {
   const { courseId } = Route.useParams()
   const { user } = useAuth()
+  const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { showSuccessToast, showErrorToast } = useCustomToast()
   const isAdmin = user?.role === "admin"
@@ -211,7 +213,14 @@ function CourseDetail() {
                     />
                   </div>
                   <div className="grid gap-2">
-                    <Label>Workspace Image</Label>
+                    <Label className="flex items-center gap-1.5">
+                      Workspace Image
+                      <InfoTooltip>
+                        A preconfigured coding environment (compiler, tools,
+                        starter files) that students open in VS Code when they
+                        work on this assignment.
+                      </InfoTooltip>
+                    </Label>
                     <div className="relative" ref={comboboxRef}>
                       <Input
                         placeholder="Search images..."
@@ -258,9 +267,23 @@ function CourseDetail() {
                               <p className="px-2 py-3 text-center text-sm text-muted-foreground">
                                 {(availableImages as any[] | undefined)?.length
                                   ? "No matching images"
-                                  : "No images available — build one first"}
+                                  : "No images available yet."}
                               </p>
                             )}
+                          </div>
+                          <div className="border-t p-1">
+                            <button
+                              type="button"
+                              className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm text-primary hover:bg-accent cursor-default"
+                              onClick={() => {
+                                setImageDropdownOpen(false)
+                                setCreateOpen(false)
+                                navigate({ to: "/workspaces" })
+                              }}
+                            >
+                              <Hammer className="h-3.5 w-3.5" />
+                              Build new image…
+                            </button>
                           </div>
                         </div>
                       )}
