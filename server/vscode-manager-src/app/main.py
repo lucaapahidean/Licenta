@@ -33,15 +33,29 @@ app.include_router(evaluation_router)
 app.include_router(moss_router)
 
 # K8s Setup
+configuration = client.Configuration()
 try:
-    config.load_incluster_config()
+    config.load_incluster_config(client_configuration=configuration)
 except config.ConfigException:
-    config.load_kube_config()
+    config.load_kube_config(client_configuration=configuration)
+client.Configuration.set_default(configuration)
 
-core_v1_api = client.CoreV1Api()
-apps_v1_api = client.AppsV1Api()
-networking_v1_api = client.NetworkingV1Api()
-batch_v1_api = client.BatchV1Api()
+api_client = client.ApiClient(configuration=configuration)
+
+# Some kubernetes-client versions (notably 36.x) generate APIs that drop the
+# bearer token from auth_settings(), leaving requests unauthenticated. Pin
+# Authorization on the ApiClient directly so every call carries the token
+# regardless of generated-code regressions.
+_token = configuration.api_key.get("authorization") if configuration.api_key else None
+if _token:
+    _scheme, _, _rest = _token.partition(" ")
+    _auth_header = _token if _scheme.lower() == "bearer" and _rest else f"Bearer {_token}"
+    api_client.set_default_header("Authorization", _auth_header)
+
+core_v1_api = client.CoreV1Api(api_client)
+apps_v1_api = client.AppsV1Api(api_client)
+networking_v1_api = client.NetworkingV1Api(api_client)
+batch_v1_api = client.BatchV1Api(api_client)
 init_evaluation_router(core_v1_api, apps_v1_api, batch_v1_api, networking_v1_api)
 init_moss_router(core_v1_api, batch_v1_api)
 
