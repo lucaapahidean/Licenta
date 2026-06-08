@@ -1,0 +1,104 @@
+# ═══════════════════════════════════════════════════════════════
+#  platform-db-dump — daily logical pg_dump of the Learning
+#  Platform's PostgreSQL database, streamed into MinIO at
+#  s3://velero/dumps/postgres/. Bridges the gap left by Velero's
+#  pod-volume-backup, which refuses to read hostPath-backed PVs
+#  (and local-path-provisioner materialises every PV as hostPath).
+#
+#  Prerequisites (see backup-setup.md §7):
+#    Secret      platform-secrets       — already exists, key POSTGRES_PASSWORD
+#    Secret      minio-dumps-creds      — created by the operator with keys
+#                                         ACCESS and SECRET (MinIO credentials).
+#    ConfigMap   platform-config        — already exists, supplies POSTGRES_*
+#                                         connection parameters.
+#
+#  Apply:
+#    kubectl apply -f platform-db-dump-cronjob.yaml
+# ═══════════════════════════════════════════════════════════════
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: platform-db-dump
+  namespace: default
+  labels:
+    app: learning-platform
+    component: backup
+spec:
+  schedule: "0 1 * * *"             # 01:00 UTC, ahead of Velero's 02:00
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800   # 30 minutes
+      template:
+        metadata:
+          labels:
+            app: learning-platform
+            component: backup
+        spec:
+          restartPolicy: OnFailure
+          containers:
+          - name: dump
+            # Alpine-based Postgres image — ships pg_dump natively and gives
+            # us a working apk for curl. The matching major version means
+            # pg_dump is always >= platform-db's server version.
+            image: docker.io/postgres:17-alpine
+            command:
+            - /bin/sh
+            - -ec
+            - |
+              # Install the mc static binary (~30 MB).
+              apk add --no-cache curl ca-certificates >/dev/null
+              curl -fsSL https://dl.min.io/client/mc/release/linux-amd64/mc \
+                -o /usr/local/bin/mc
+              chmod +x /usr/local/bin/mc
+
+              mc alias set minio "${MINIO_URL}" "${MINIO_ACCESS}" "${MINIO_SECRET}" >/dev/null
+
+              STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+              KEY="dumps/postgres/${POSTGRES_DB}-${STAMP}.dump"
+
+              echo "Dumping ${POSTGRES_DB} from ${PGHOST}:${PGPORT} → minio/velero/${KEY}"
+              pg_dump --format=custom --no-owner --no-privileges \
+                | mc pipe "minio/velero/${KEY}"
+
+              # Confirm what landed, and trim dumps older than 30 days.
+              mc stat "minio/velero/${KEY}" | grep -E 'Name|Size|Date'
+              mc rm --recursive --force --older-than 30d \
+                minio/velero/dumps/postgres/ || true
+            env:
+            - name: PGHOST
+              valueFrom:
+                configMapKeyRef: { name: platform-config, key: POSTGRES_SERVER }
+            - name: PGPORT
+              valueFrom:
+                configMapKeyRef: { name: platform-config, key: POSTGRES_PORT }
+            - name: PGUSER
+              valueFrom:
+                configMapKeyRef: { name: platform-config, key: POSTGRES_USER }
+            - name: PGDATABASE
+              valueFrom:
+                configMapKeyRef: { name: platform-config, key: POSTGRES_DB }
+            - name: POSTGRES_DB
+              valueFrom:
+                configMapKeyRef: { name: platform-config, key: POSTGRES_DB }
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: { name: platform-secrets, key: POSTGRES_PASSWORD }
+            - name: MINIO_URL
+              value: "http://minio.minio.svc:9000"
+            - name: MINIO_ACCESS
+              valueFrom:
+                secretKeyRef: { name: minio-dumps-creds, key: ACCESS }
+            - name: MINIO_SECRET
+              valueFrom:
+                secretKeyRef: { name: minio-dumps-creds, key: SECRET }
+            resources:
+              requests:
+                cpu: 100m
+                memory: 128Mi
+              limits:
+                cpu: 500m
+                memory: 512Mi

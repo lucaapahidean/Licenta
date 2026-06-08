@@ -1,0 +1,72 @@
+# ═══════════════════════════════════════════════════════════════
+#  Off-cluster mirror — pushes the MinIO `velero` bucket to an
+#  Amazon S3 bucket via rclone, so the most recent Velero backup
+#  is preserved even if the entire cluster is lost.
+#
+#  Operator-supplied configuration (must exist BEFORE applying this
+#  manifest; see backup-setup.md §5):
+#    Secret    rclone-config         — rclone.conf with [src] and [dst]
+#                                     remotes.
+#    ConfigMap backup-mirror-config  — S3 destination bucket name
+#                                     (key DST). NOT created by this
+#                                     manifest, so re-applying never
+#                                     clobbers the operator's value.
+#
+#  Apply:
+#    kubectl apply -f backup-mirror-cronjob.yaml
+# ═══════════════════════════════════════════════════════════════
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup-mirror
+  namespace: minio
+  labels:
+    app: backup-mirror
+spec:
+  schedule: "30 3 * * *"          # 03:30 UTC — runs 90 minutes after Velero's 02:00.
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 7200    # Mirror should finish in <2h on a course-sized backup.
+      template:
+        metadata:
+          labels:
+            app: backup-mirror
+        spec:
+          restartPolicy: OnFailure
+          containers:
+          - name: rclone
+            image: docker.io/rclone/rclone:1.69
+            env:
+            - name: DST
+              valueFrom:
+                configMapKeyRef:
+                  name: backup-mirror-config
+                  key: DST
+            command:
+            - /bin/sh
+            - -ec
+            - |
+              echo "Mirror started at $(date -Iseconds) → dst:${DST}"
+              rclone --config /config/rclone.conf \
+                sync src:velero "dst:${DST}" \
+                --transfers 4 --checkers 8 --stats 30s
+              echo "Mirror finished at $(date -Iseconds)"
+            volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            resources:
+              requests:
+                cpu: 100m
+                memory: 128Mi
+              limits:
+                cpu: "1"
+                memory: 512Mi
+          volumes:
+          - name: config
+            secret:
+              secretName: rclone-config

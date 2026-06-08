@@ -1,0 +1,47 @@
+# ─────────────────────────────────────────────────────────────────
+# rclone configuration used by the backup-mirror CronJob.
+#
+# Two remotes are required:
+#   src — pointing at the in-cluster MinIO bucket Velero writes to.
+#   dst — pointing at the Amazon S3 bucket holding the off-cluster
+#         archive.
+#
+# Edit the REPLACE_ME values below, then create it as a Kubernetes
+# Secret:
+#
+#   kubectl create secret generic rclone-config -n minio \
+#     --from-file=rclone.conf=./rclone.conf
+#
+# The destination bucket name lives in the `backup-mirror-config`
+# ConfigMap (see k8s-manifests/backup-mirror-cronjob.yaml), not here,
+# so the same rclone.conf can address multiple buckets if needed.
+# ─────────────────────────────────────────────────────────────────
+
+# --- src: in-cluster MinIO ---------------------------------------
+[src]
+type = s3
+provider = Minio
+endpoint = http://minio.minio.svc:9000
+access_key_id = minioadmin
+secret_access_key = REPLACE_ME_WITH_MINIO_ROOT_PASSWORD
+region = us-east-1
+force_path_style = true
+
+# --- dst: Amazon S3 ----------------------------------------------
+# Credentials should belong to a dedicated IAM user whose policy
+# allows ListBucket on the bucket and Get/Put/DeleteObject on its
+# objects — nothing else. See backup-setup.md §5.1.
+[dst]
+type = s3
+provider = AWS
+access_key_id = REPLACE_ME_WITH_AWS_ACCESS_KEY_ID
+secret_access_key = REPLACE_ME_WITH_AWS_SECRET_ACCESS_KEY
+region = eu-central-1
+acl = private
+server_side_encryption = AES256
+storage_class = STANDARD_IA
+# Skip the CreateBucket verification that rclone otherwise does on first
+# contact. The bucket is pre-created in §5.1 and the IAM user does not
+# (and should not) hold s3:CreateBucket; without this, AWS rejects the
+# probe with IllegalLocationConstraintException on non-us-east-1 buckets.
+no_check_bucket = true
