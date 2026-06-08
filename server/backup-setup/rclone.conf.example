@@ -40,3 +40,8 @@ region = eu-central-1
 acl = private
 server_side_encryption = AES256
 storage_class = STANDARD_IA
+# Skip the CreateBucket verification that rclone otherwise does on first
+# contact. The bucket is pre-created in §5.1 and the IAM user does not
+# (and should not) hold s3:CreateBucket; without this, AWS rejects the
+# probe with IllegalLocationConstraintException on non-us-east-1 buckets.
+no_check_bucket = true

@@ -3,25 +3,18 @@
 #  Amazon S3 bucket via rclone, so the most recent Velero backup
 #  is preserved even if the entire cluster is lost.
 #
-#  Operator-supplied configuration:
+#  Operator-supplied configuration (must exist BEFORE applying this
+#  manifest; see backup-setup.md §5):
 #    Secret    rclone-config         — rclone.conf with [src] and [dst]
-#                                     remotes (see backup-setup.md §5).
-#    ConfigMap backup-mirror-config  — S3 destination bucket name.
+#                                     remotes.
+#    ConfigMap backup-mirror-config  — S3 destination bucket name
+#                                     (key DST). NOT created by this
+#                                     manifest, so re-applying never
+#                                     clobbers the operator's value.
 #
 #  Apply:
 #    kubectl apply -f backup-mirror-cronjob.yaml
 # ═══════════════════════════════════════════════════════════════
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: backup-mirror-config
-  namespace: minio
-data:
-  # The S3 path (bucket and optional /prefix) where backups are mirrored.
-  # The bucket MUST already exist; rclone will not create it.
-  # Replace before applying.
-  DST: REPLACE_ME_WITH_S3_BUCKET_NAME
----
 apiVersion: batch/v1
 kind: CronJob
 metadata:
