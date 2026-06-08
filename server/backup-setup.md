@@ -171,7 +171,8 @@ ${EDITOR:-vi} credentials-velero
 ```bash
 velero install \
   --provider aws \
-  --plugins velero/velero-plugin-for-aws:v1.13.0 \
+  --image docker.io/velero/velero:v1.17.0 \
+  --plugins docker.io/velero/velero-plugin-for-aws:v1.13.0 \
   --bucket velero \
   --secret-file ./credentials-velero \
   --use-volume-snapshots=false \
@@ -180,6 +181,13 @@ velero install \
   --default-volumes-to-fs-backup \
   --backup-location-config region=us-east-1,s3ForcePathStyle=true,s3Url=http://minio.minio.svc:9000
 ```
+
+> The `--image` and `--plugins` flags carry fully-qualified registry
+> references (`docker.io/...`). On Fedora-hosted clusters CRI-O enforces
+> short-name resolution and rejects the velero CLI's default short
+> references (`velero/velero:v1.17.0`) with `ImageInspectError`. Same
+> trap as `local-path-provisioner` in `vscode-setup.md §1.1` and `mc` in
+> §3.3 above.
 
 Wait for the deployment and node agents to be ready:
 
