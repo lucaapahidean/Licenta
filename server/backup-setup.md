@@ -14,13 +14,13 @@ Persistence (data surviving pod and node restarts) is already provided by
 **point-in-time backups of configurations and critical data, plus a
 documented recovery path.**
 
-| Asset                                  | Where it lives                       | Why it matters                                  |
-|----------------------------------------|--------------------------------------|-------------------------------------------------|
-| Cluster manifests + Secrets + RBAC     | etcd, in every covered namespace     | Recovery without these is bytes without context |
-| `platform-db` PV                       | PostgreSQL volume on a worker        | Users, courses, submissions, grades             |
-| `evaluations-pvc`                      | Shared PV (RWX through hostPath)     | Professor-uploaded evaluation bundles           |
-| `registry-pv`                          | `/mnt/registry` on `k8s-w1`          | Workspace images per assignment                 |
-| Per-user `*-shared` PVCs               | One PV per student                   | Student session files                           |
+| Asset                                  | Where it lives                       | How it gets backed up                            |
+|----------------------------------------|--------------------------------------|--------------------------------------------------|
+| Cluster manifests + Secrets + RBAC     | etcd, in every covered namespace     | Velero — full resource capture                   |
+| `platform-db` PV (Postgres data)       | PostgreSQL volume on a worker        | **§7 — pg_dump CronJob** (Velero's PVB skips hostPath) |
+| `evaluations-pvc` (professor bundles)  | Shared PV (RWO, local-path)          | **§7 — tar CronJob** (same reason)               |
+| `registry-pv` (workspace images)       | `/mnt/registry` on `k8s-w1`          | Rebuildable from Dockerfiles in git              |
+| Per-user `*-shared` PVCs               | One PV per student                   | Out of scope — session files, low value          |
 
 ## Architecture
 
@@ -38,34 +38,43 @@ Two cluster-internal components and one off-cluster store:
   S3 bucket. S3 is independent of any Kubernetes infrastructure we
   control, so a total cluster loss is recoverable from the archive that
   S3 retains.
+- **Application-level dump CronJobs** — Velero's pod-volume-backup refuses
+  to read hostPath volume sources, and `local-path-provisioner` materialises
+  every PV as hostPath. A daily `pg_dump` Job and a daily `tar` Job over the
+  evaluations bundle write into the same MinIO bucket Velero uses, so the
+  rclone mirror picks them up automatically. See §7.
 
 ```
    ┌──────────────────────────────────────────────────────────┐
    │ k8s cluster                                              │
    │                                                          │
-   │   Schedule(velero)                                       │
-   │       │ 02:00 UTC daily                                  │
-   │       ▼                                                  │
-   │   velero-server  ──── backs up manifests + PV data ──►   │
-   │       │                                              │   │
-   │       └──── kopia file-level copies ─────────────►   │   │
-   │                                                      ▼   │
-   │                                              ┌───────────┐
-   │                                              │  MinIO    │
-   │                                              │  bucket:  │
-   │                                              │  velero   │
-   │                                              └─────┬─────┘
-   │   CronJob(backup-mirror)                           │     │
-   │       │ 03:30 UTC daily                            │     │
-   │       ▼                                            │     │
-   │   rclone sync src→dst ─────────────────────────────┘     │
-   └─────────────────────────────────────────────│────────────┘
-                                                 │
-                                                 ▼
-                                ┌────────────────────────────────┐
-                                │  Amazon S3 bucket              │
-                                │  (versioned, SSE-AES256)       │
-                                └────────────────────────────────┘
+   │   CronJob(platform-db-dump)   01:00 UTC                  │
+   │       │ pg_dump | mc pipe                                │
+   │       └─────────────────────┐                            │
+   │                             │                            │
+   │   CronJob(evaluations-dump) 01:15 UTC                    │
+   │       │ tar | mc pipe       │                            │
+   │       └─────────────────────┤                            │
+   │                             │                            │
+   │   Schedule(velero)          │ 02:00 UTC                  │
+   │       │ manifests + PV data │                            │
+   │       └─────────────────────┤                            │
+   │                             ▼                            │
+   │                     ┌───────────────┐                    │
+   │                     │  MinIO bucket │                    │
+   │                     │   "velero"    │                    │
+   │                     └───────┬───────┘                    │
+   │                             │                            │
+   │   CronJob(backup-mirror)    │ 03:30 UTC                  │
+   │       │ rclone sync         │                            │
+   │       ▼                     ▼                            │
+   └─────────────────────────────│────────────────────────────┘
+                                 │
+                                 ▼
+                  ┌──────────────────────────────┐
+                  │  Amazon S3 bucket            │
+                  │  (versioned, SSE-AES256)     │
+                  └──────────────────────────────┘
 ```
 
 ---
@@ -476,40 +485,250 @@ should not.
 
 ---
 
-## 7. Recovery procedures
+## 7. Application-level dumps for hostPath-backed volumes
 
-### 7.1 Selective restore — single namespace or PVC
+Velero's pod-volume-backup explicitly skips `hostPath` volume sources. On
+this cluster every `local-path-provisioner` PV is realised as hostPath
+under the hood, so a default Velero backup captures the PVC and PV
+manifests but **not the data inside**. The output of
+`velero backup describe <name> --details` lists this honestly as
+*"Volume X is a hostPath volume which is not supported for pod volume
+backup, skipping"*.
 
-Use this when a deployment is corrupted or a PVC got wiped but the rest of
-the cluster is fine.
+We close the gap with two daily CronJobs that write portable, restorable
+dump files into the same MinIO bucket Velero uses. The off-cluster
+mirror (§5) picks them up automatically.
+
+| CronJob                | Source                      | Output object                                   |
+|------------------------|-----------------------------|-------------------------------------------------|
+| `platform-db-dump`     | `platform-db` Service       | `dumps/postgres/platform-<ts>.dump` (pg_dump custom format) |
+| `evaluations-dump`     | `evaluations-pvc` (RO mount) | `dumps/evaluations/evaluations-<ts>.tar.gz`     |
+
+Both Jobs trim their own outputs older than 30 days, matching Velero's
+TTL, so storage stays bounded.
+
+### 7.1 Create the dedicated MinIO credentials Secret
+
+The CronJobs live in the `default` namespace; the MinIO root credentials
+live in `minio`. Replicate them as a scoped Secret in `default` rather
+than reaching across namespaces.
 
 ```bash
-# List recent successful backups
-velero backup get | head
+kubectl create secret generic minio-dumps-creds -n default \
+  --from-literal=ACCESS=minioadmin \
+  --from-literal=SECRET="${MINIO_PASSWORD}"
+```
 
-# Restore *only* the platform-db PVC from the most recent backup
-LATEST=$(velero backup get -o name | head -1 | cut -d/ -f2)
+> A production deployment would prefer a dedicated MinIO user with a
+> policy scoped to `s3://velero/dumps/*`. For this prototype the root
+> credentials are acceptable; the blast radius is contained to one
+> cluster's backup store.
 
-# Scale the consumer down so it doesn't hold an old PVC handle
+### 7.2 Apply the CronJobs
+
+```bash
+cd ~/Licenta/server
+kubectl apply -f k8s-manifests/platform-db-dump-cronjob.yaml
+kubectl apply -f k8s-manifests/evaluations-dump-cronjob.yaml
+kubectl -n default get cronjob platform-db-dump evaluations-dump
+```
+
+### 7.3 Smoke-test each one
+
+```bash
+# Postgres dump
+kubectl -n default create job platform-db-dump-manual --from=cronjob/platform-db-dump
+kubectl -n default wait --for=condition=complete --timeout=300s job/platform-db-dump-manual
+kubectl -n default logs job/platform-db-dump-manual
+
+# Evaluations tar
+kubectl -n default create job evaluations-dump-manual --from=cronjob/evaluations-dump
+kubectl -n default wait --for=condition=complete --timeout=300s job/evaluations-dump-manual
+kubectl -n default logs job/evaluations-dump-manual
+```
+
+Each log should end with `Name`, `Size`, `Date` lines from `mc stat`.
+Confirm the objects landed in MinIO:
+
+```bash
+kubectl -n minio delete job minio-ls --ignore-not-found
+kubectl apply -f - <<EOF
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-ls
+  namespace: minio
+spec:
+  ttlSecondsAfterFinished: 60
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: mc
+        image: quay.io/minio/mc:latest
+        command:
+        - /bin/sh
+        - -c
+        - |
+          mc alias set local http://minio:9000 minioadmin '${MINIO_PASSWORD}' >/dev/null &&
+          mc ls --recursive local/velero/dumps/
+EOF
+kubectl -n minio wait --for=condition=complete --timeout=120s job/minio-ls
+kubectl -n minio logs job/minio-ls
+```
+
+You should see `postgres/...dump` and `evaluations/...tar.gz` files.
+
+### 7.4 Verify they reach S3
+
+The 03:30 mirror picks them up on the next run. To verify immediately,
+trigger the mirror by hand:
+
+```bash
+kubectl -n minio delete job backup-mirror-manual --ignore-not-found
+kubectl create job -n minio backup-mirror-manual --from=cronjob/backup-mirror
+kubectl -n minio wait --for=condition=complete --timeout=300s job/backup-mirror-manual
+
+# On your laptop with AWS CLI configured:
+aws s3 ls "s3://${BUCKET}/dumps/" --recursive | head
+```
+
+### 7.5 Postgres version note
+
+The CronJob's image is `quay.io/minio/mc` (Alpine-based) and installs
+`postgresql17-client` at start-up. `pg_dump` is backward-compatible with
+older servers, so this works for any Postgres 14–17 in `platform-db`.
+If you upgrade `platform-db` past 17, bump the `apk add` package name in
+`platform-db-dump-cronjob.yaml` accordingly.
+
+---
+
+## 8. Recovery procedures
+
+### 8.1 Selective restore — platform-db from a pg_dump file
+
+Velero cannot restore the contents of `platform-db-pvc` directly because
+its PV is hostPath (§7). The supported path is to restore the data from
+the most recent `pg_dump` file produced by the §7 CronJob.
+
+```bash
+# List available dumps
+kubectl -n minio delete job minio-ls --ignore-not-found
+kubectl apply -f - <<EOF
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-ls
+  namespace: minio
+spec:
+  ttlSecondsAfterFinished: 60
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: mc
+        image: quay.io/minio/mc:latest
+        command:
+        - /bin/sh
+        - -c
+        - |
+          mc alias set local http://minio:9000 minioadmin '${MINIO_PASSWORD}' >/dev/null &&
+          mc ls local/velero/dumps/postgres/
+EOF
+kubectl -n minio wait --for=condition=complete --timeout=120s job/minio-ls
+kubectl -n minio logs job/minio-ls
+# Note the key of the dump you want to restore.
+
+# Restore the most recent dump into the live platform-db. The Job uses a
+# postgres-client image that streams the dump out of MinIO and pipes it
+# straight into pg_restore inside platform-db's network namespace.
+DUMP_KEY="$(kubectl -n minio logs job/minio-ls \
+  | awk 'NF>1 {print $NF}' | sort | tail -1)"
+echo "Restoring from: ${DUMP_KEY}"
+
+kubectl -n default delete job platform-db-restore --ignore-not-found
+kubectl apply -f - <<EOF
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: platform-db-restore
+  namespace: default
+spec:
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: restore
+        image: quay.io/minio/mc:latest
+        command:
+        - /bin/sh
+        - -ec
+        - |
+          apk add --no-cache postgresql17-client >/dev/null
+          mc alias set minio "\${MINIO_URL}" "\${MINIO_ACCESS}" "\${MINIO_SECRET}" >/dev/null
+
+          # Drop and recreate the database to start from a known-clean state.
+          # The backend Deployment must be scaled to 0 first so no client holds
+          # a connection.
+          psql "postgres://\${PGUSER}:\${PGPASSWORD}@\${PGHOST}:\${PGPORT}/postgres" -c \
+            "DROP DATABASE IF EXISTS \"\${PGDATABASE}\";"
+          psql "postgres://\${PGUSER}:\${PGPASSWORD}@\${PGHOST}:\${PGPORT}/postgres" -c \
+            "CREATE DATABASE \"\${PGDATABASE}\" OWNER \"\${PGUSER}\";"
+
+          mc cat "minio/velero/${DUMP_KEY}" \
+            | pg_restore --no-owner --no-privileges \
+                -d "postgres://\${PGUSER}:\${PGPASSWORD}@\${PGHOST}:\${PGPORT}/\${PGDATABASE}"
+          echo "Restore complete."
+        env:
+        - name: PGHOST
+          valueFrom: { configMapKeyRef: { name: platform-config, key: POSTGRES_SERVER } }
+        - name: PGPORT
+          valueFrom: { configMapKeyRef: { name: platform-config, key: POSTGRES_PORT } }
+        - name: PGUSER
+          valueFrom: { configMapKeyRef: { name: platform-config, key: POSTGRES_USER } }
+        - name: PGDATABASE
+          valueFrom: { configMapKeyRef: { name: platform-config, key: POSTGRES_DB } }
+        - name: PGPASSWORD
+          valueFrom: { secretKeyRef: { name: platform-secrets, key: POSTGRES_PASSWORD } }
+        - name: MINIO_URL
+          value: "http://minio.minio.svc:9000"
+        - name: MINIO_ACCESS
+          valueFrom: { secretKeyRef: { name: minio-dumps-creds, key: ACCESS } }
+        - name: MINIO_SECRET
+          valueFrom: { secretKeyRef: { name: minio-dumps-creds, key: SECRET } }
+EOF
+
+# Stop the backend so it doesn't hold connections during DROP DATABASE
 kubectl scale deploy/platform-backend --replicas=0
-kubectl scale deploy/platform-db      --replicas=0
-kubectl delete pvc platform-db-pvc
+kubectl -n default wait --for=condition=complete --timeout=600s job/platform-db-restore
+kubectl -n default logs job/platform-db-restore | tail -20
 
-velero restore create db-restore-$(date +%s) \
-  --from-backup ${LATEST} \
-  --include-namespaces default \
-  --include-resources persistentvolumeclaims,persistentvolumes \
-  --selector 'app=learning-platform,component=db' \
-  --wait
-
-# Bring everything back up
-kubectl scale deploy/platform-db      --replicas=1
-kubectl rollout status deploy/platform-db
+# Bring the backend back up
 kubectl scale deploy/platform-backend --replicas=1
 kubectl rollout status deploy/platform-backend
 ```
 
-### 7.2 Full disaster recovery — fresh cluster from S3 archive
+For the evaluations bundle, the same idea but `tar -xzf` from MinIO into
+the PVC. Easiest is a Job that mounts `evaluations-pvc` RW, downloads the
+tarball, and extracts it; the manifest is small enough to write inline
+when you need it.
+
+The manifest-level state (Deployments, Services, Secrets, ConfigMaps,
+Ingresses) — everything **other than** the hostPath PV contents — does
+restore correctly from Velero. Selective restore example for that
+non-data state:
+
+```bash
+LATEST=$(velero backup get -o name | head -1 | cut -d/ -f2)
+velero restore create config-restore-$(date +%s) \
+  --from-backup "${LATEST}" \
+  --include-namespaces default \
+  --include-resources deployments,services,ingresses,configmaps,secrets \
+  --wait
+```
+
+### 8.2 Full disaster recovery — fresh cluster from S3 archive
 
 Use this after a total loss of the original cluster. Because the archive
 lives in S3 — which is independent of any Kubernetes you control — we
@@ -545,7 +764,8 @@ directly at the S3 bucket.
 
    velero install \
      --provider aws \
-     --plugins velero/velero-plugin-for-aws:v1.13.0 \
+     --image docker.io/velero/velero:v1.17.0 \
+     --plugins docker.io/velero/velero-plugin-for-aws:v1.13.0 \
      --bucket "${BUCKET}" \
      --secret-file /tmp/credentials-velero-s3 \
      --use-volume-snapshots=false \
@@ -560,7 +780,9 @@ directly at the S3 bucket.
    velero backup-location get        # PHASE=Available
    ```
 
-5. **Restore everything**:
+5. **Restore cluster manifests, Secrets, RBAC, etc.** from the most
+   recent Velero backup. This brings up empty Postgres + empty
+   evaluations PVC — the data lives in the dump files (next step).
 
    ```bash
    velero backup get | head            # confirm the archive is visible
@@ -570,7 +792,21 @@ directly at the S3 bucket.
      --wait
    ```
 
-6. **Verify**:
+6. **Restore Postgres data from the most recent pg_dump.** The dumps
+   live in the S3 archive under `dumps/postgres/`. Easiest path is to
+   re-establish the MinIO + dump pipeline on the new cluster (§§3, 7)
+   first — that gives you back the in-cluster `mc` tooling — then
+   restore using the §8.1 Job, pointing it at the most recent dump
+   under `minio/velero/dumps/postgres/` once the mirror has rehydrated
+   it. Alternatively, download the dump file directly from S3 with
+   `aws s3 cp`, `kubectl cp` it into a one-off pod, and run
+   `pg_restore` from there.
+
+7. **Restore the evaluations bundle** similarly: extract the most
+   recent `dumps/evaluations/*.tar.gz` into the `evaluations-pvc` PV
+   via a one-shot Job (mount RW, `tar xzf`, exit).
+
+8. **Verify**:
 
    ```bash
    kubectl get pods -A | grep -v Running
@@ -578,14 +814,14 @@ directly at the S3 bucket.
    ```
 
    Both should be empty / `200` respectively. Log in to the platform with
-   the admin credentials that were active at the time of the backup — they
-   were restored along with the `platform-secrets` Secret.
+   the admin credentials that were active at the time of the backup —
+   they were restored along with the `platform-secrets` Secret.
 
-7. **(Optional) Re-establish the steady-state backup pipeline** on the
-   new cluster by following §§3–5 again so the in-cluster MinIO is
+9. **(Optional) Re-establish the steady-state backup pipeline** on the
+   new cluster by following §§3–7 again so the in-cluster MinIO is
    populated and the daily S3 mirror resumes from the new cluster.
 
-### 7.3 Validating restores periodically
+### 8.3 Validating restores periodically
 
 A backup that has never been restored is not a backup. Run a quarterly
 drill:
@@ -598,7 +834,7 @@ drill:
 
 ---
 
-## 8. Day-2 operations
+## 9. Day-2 operations
 
 ```bash
 # How are backups doing?
@@ -636,7 +872,7 @@ a self-reference.
 
 ---
 
-## 9. Troubleshooting
+## 10. Troubleshooting
 
 | Symptom                                                                          | Fix                                                                                                                              |
 |----------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------|

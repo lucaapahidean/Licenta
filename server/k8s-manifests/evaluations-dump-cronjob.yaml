@@ -1,0 +1,87 @@
+# ═══════════════════════════════════════════════════════════════
+#  evaluations-dump — daily tar.gz of the professor-uploaded
+#  evaluation bundles, streamed into MinIO at
+#  s3://velero/dumps/evaluations/. Bridges the gap left by
+#  Velero's pod-volume-backup, which refuses to read hostPath-
+#  backed PVs (and local-path-provisioner materialises every PV
+#  as hostPath).
+#
+#  evaluations-pvc is RWO, but local-path PVs are pinned to one
+#  node by nodeAffinity; Kubernetes auto-schedules this Job onto
+#  that node alongside vscode-manager, where RWO permits multiple
+#  pods on the same node.
+#
+#  Prerequisites (see backup-setup.md §7):
+#    Secret  minio-dumps-creds  — keys ACCESS and SECRET.
+#    PVC     evaluations-pvc    — already exists.
+#
+#  Apply:
+#    kubectl apply -f evaluations-dump-cronjob.yaml
+# ═══════════════════════════════════════════════════════════════
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: evaluations-dump
+  namespace: default
+  labels:
+    app: learning-platform
+    component: backup
+spec:
+  schedule: "15 1 * * *"            # 01:15 UTC, after the Postgres dump
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app: learning-platform
+            component: backup
+        spec:
+          restartPolicy: OnFailure
+          containers:
+          - name: tar
+            image: quay.io/minio/mc:latest
+            command:
+            - /bin/sh
+            - -ec
+            - |
+              mc alias set minio "${MINIO_URL}" "${MINIO_ACCESS}" "${MINIO_SECRET}" >/dev/null
+
+              STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+              KEY="dumps/evaluations/evaluations-${STAMP}.tar.gz"
+
+              echo "Archiving /data → minio/velero/${KEY}"
+              tar czf - -C /data . | mc pipe "minio/velero/${KEY}"
+
+              mc stat "minio/velero/${KEY}" | grep -E 'Name|Size|Date'
+              mc rm --recursive --force --older-than 30d \
+                minio/velero/dumps/evaluations/ || true
+            env:
+            - name: MINIO_URL
+              value: "http://minio.minio.svc:9000"
+            - name: MINIO_ACCESS
+              valueFrom:
+                secretKeyRef: { name: minio-dumps-creds, key: ACCESS }
+            - name: MINIO_SECRET
+              valueFrom:
+                secretKeyRef: { name: minio-dumps-creds, key: SECRET }
+            volumeMounts:
+            - name: data
+              mountPath: /data
+              readOnly: true
+            resources:
+              requests:
+                cpu: 50m
+                memory: 64Mi
+              limits:
+                cpu: 500m
+                memory: 256Mi
+          volumes:
+          - name: data
+            persistentVolumeClaim:
+              claimName: evaluations-pvc
+              readOnly: true
