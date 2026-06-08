@@ -346,7 +346,11 @@ function Courses() {
               >
                 <Card className="hover:border-primary/50 transition-colors cursor-pointer">
                   <CardHeader>
-                    <div className="flex items-center justify-between">
+                    <div
+                      className={`flex items-center justify-between ${
+                        isAdmin ? "pr-9" : ""
+                      }`}
+                    >
                       <Badge variant="secondary">{course.code}</Badge>
                       <span className="text-xs text-muted-foreground">
                         Sem {course.semester}
