@@ -142,12 +142,17 @@ async def create_instance(
     return _check_response(resp)
 
 
-async def list_instances(user_id: str | None = None) -> list[dict]:
+async def list_instances(
+    user_id: str | None = None,
+    assignment_id: str | None = None,
+) -> list[dict]:
     """GET /instances — List running instances."""
     client = get_client()
     params = {}
     if user_id:
         params["user_id"] = user_id
+    if assignment_id:
+        params["assignment_id"] = assignment_id
     resp = await client.get("/instances", params=params)
     return _check_response(resp)
 

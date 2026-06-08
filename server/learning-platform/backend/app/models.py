@@ -334,7 +334,9 @@ class Assignment(AssignmentBase, table=True):
     )
 
     course: Course = Relationship(back_populates="assignments")
-    submissions: list["Submission"] = Relationship(back_populates="assignment")
+    submissions: list["Submission"] = Relationship(
+        back_populates="assignment", cascade_delete=True
+    )
     visible_groups: list["AssignmentGroup"] = Relationship(
         back_populates="assignment", cascade_delete=True
     )
@@ -397,7 +399,9 @@ class AssignmentGroupPublic(SQLModel):
 class Submission(SQLModel, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     vm_submission_id: str = Field(unique=True, max_length=200)
-    assignment_id: uuid.UUID = Field(foreign_key="assignment.id", nullable=False)
+    assignment_id: uuid.UUID = Field(
+        foreign_key="assignment.id", nullable=False, ondelete="CASCADE"
+    )
     student_id: uuid.UUID = Field(foreign_key="user.id", nullable=False)
     instance_id: str | None = Field(default=None, max_length=200)
     status: SubmissionStatus = Field(default=SubmissionStatus.PENDING)

@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, Link } from "@tanstack/react-router"
-import { Plus } from "lucide-react"
+import { Plus, Trash2 } from "lucide-react"
 import { useState } from "react"
 import { useForm } from "react-hook-form"
 import { z } from "zod"
@@ -220,6 +220,82 @@ function CreateCourseDialog() {
   )
 }
 
+function DeleteCourseDialog({
+  courseId,
+  courseName,
+}: {
+  courseId: string
+  courseName: string
+}) {
+  const [open, setOpen] = useState(false)
+  const queryClient = useQueryClient()
+  const { showSuccessToast, showErrorToast } = useCustomToast()
+
+  const mutation = useMutation({
+    mutationFn: async () => {
+      const res = await fetch(`${OpenAPI.BASE}/api/v1/courses/${courseId}`, {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem("access_token")}`,
+        },
+      })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(body.detail || "Failed to delete course")
+      }
+      return body
+    },
+    onSuccess: (data) => {
+      showSuccessToast(data?.message || "Course deleted")
+      setOpen(false)
+      queryClient.invalidateQueries({ queryKey: ["courses"] })
+    },
+    onError: (err: Error) => showErrorToast(err.message),
+  })
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8 text-muted-foreground hover:text-destructive"
+          onClick={(e) => e.stopPropagation()}
+          aria-label="Delete course"
+        >
+          <Trash2 className="h-4 w-4" />
+        </Button>
+      </DialogTrigger>
+      <DialogContent
+        onClick={(e) => e.stopPropagation()}
+        onPointerDownCapture={(e) => e.stopPropagation()}
+      >
+        <DialogHeader>
+          <DialogTitle>Delete course?</DialogTitle>
+          <DialogDescription>
+            This will permanently delete{" "}
+            <span className="font-medium text-foreground">{courseName}</span>,
+            all of its assignments, and stop any running student workspaces tied
+            to those assignments. This action cannot be undone.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="outline">Cancel</Button>
+          </DialogClose>
+          <LoadingButton
+            variant="destructive"
+            onClick={() => mutation.mutate()}
+            loading={mutation.isPending}
+          >
+            Delete
+          </LoadingButton>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 function Courses() {
   const { user } = useAuth()
   const { data, isLoading } = useQuery({
@@ -227,6 +303,7 @@ function Courses() {
     queryFn: fetchCourses,
   })
 
+  const isAdmin = user?.role === "admin"
   const isProfOrAdmin = user?.role === "professor" || user?.role === "admin"
 
   return (
@@ -258,31 +335,47 @@ function Courses() {
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {data?.data?.map((course: any) => (
-            <Link
-              key={course.id}
-              to="/courses/$courseId"
-              params={{ courseId: course.id }}
-            >
-              <Card className="hover:border-primary/50 transition-colors cursor-pointer">
-                <CardHeader>
-                  <div className="flex items-center justify-between">
-                    <Badge variant="secondary">{course.code}</Badge>
-                    <span className="text-xs text-muted-foreground">
-                      Sem {course.semester}
-                    </span>
-                  </div>
-                  <CardTitle className="text-lg mt-2">{course.name}</CardTitle>
-                  <CardDescription>{course.academic_year}</CardDescription>
-                </CardHeader>
-                {course.description && (
-                  <CardContent>
-                    <p className="text-sm text-muted-foreground line-clamp-2">
-                      {course.description}
-                    </p>
-                  </CardContent>
-                )}
-              </Card>
-            </Link>
+            <div key={course.id} className="relative">
+              <Link
+                to="/courses/$courseId"
+                params={{ courseId: course.id }}
+                className="block"
+              >
+                <Card className="hover:border-primary/50 transition-colors cursor-pointer">
+                  <CardHeader>
+                    <div
+                      className={`flex items-center justify-between ${
+                        isAdmin ? "pr-9" : ""
+                      }`}
+                    >
+                      <Badge variant="secondary">{course.code}</Badge>
+                      <span className="text-xs text-muted-foreground">
+                        Sem {course.semester}
+                      </span>
+                    </div>
+                    <CardTitle className="text-lg mt-2 pr-8">
+                      {course.name}
+                    </CardTitle>
+                    <CardDescription>{course.academic_year}</CardDescription>
+                  </CardHeader>
+                  {course.description && (
+                    <CardContent>
+                      <p className="text-sm text-muted-foreground line-clamp-2">
+                        {course.description}
+                      </p>
+                    </CardContent>
+                  )}
+                </Card>
+              </Link>
+              {isAdmin && (
+                <div className="absolute top-2 right-2">
+                  <DeleteCourseDialog
+                    courseId={course.id}
+                    courseName={course.name}
+                  />
+                </div>
+              )}
+            </div>
           ))}
         </div>
       )}

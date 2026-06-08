@@ -13,8 +13,9 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react"
-import { useRef, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { OpenAPI } from "@/client"
+import { InfoTooltip } from "@/components/Common/InfoTooltip"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -150,7 +151,15 @@ function BuildSection() {
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-lg">
-          <Hammer className="h-5 w-5" /> Build Image
+          <Hammer className="h-5 w-5" />
+          <span className="flex items-center gap-1.5">
+            Build Image
+            <InfoTooltip>
+              Package a .devcontainer project (compiler, tools, starter files)
+              into a workspace image. Students open this image as a ready-to-use
+              VS Code environment when they work on an assignment.
+            </InfoTooltip>
+          </span>
         </CardTitle>
         <CardDescription>
           Build workspace images from .devcontainer projects. Students launch
@@ -360,7 +369,15 @@ function ImageSection() {
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-lg">
-          <FileCode className="h-5 w-5" /> Registry Images
+          <FileCode className="h-5 w-5" />
+          <span className="flex items-center gap-1.5">
+            Registry Images
+            <InfoTooltip>
+              The registry is the catalog of workspace images that have been
+              built. Each image listed here can be attached to an assignment so
+              students open the same environment in VS Code.
+            </InfoTooltip>
+          </span>
         </CardTitle>
         <CardDescription>
           Images available in the registry. Students launch instances from
@@ -433,6 +450,23 @@ function InstanceSection() {
     onError: (e: Error) => showErrorToast(e.message),
   })
 
+  const groupedInstances = useMemo(() => {
+    const list = (instances as any[] | undefined) ?? []
+    const groups = new Map<string, any[]>()
+    for (const inst of list) {
+      const key = inst.image_name || "unknown"
+      const bucket = groups.get(key)
+      if (bucket) {
+        bucket.push(inst)
+      } else {
+        groups.set(key, [inst])
+      }
+    }
+    return Array.from(groups.entries())
+      .map(([image, items]) => ({ image, items }))
+      .sort((a, b) => a.image.localeCompare(b.image))
+  }, [instances])
+
   return (
     <Card>
       <CardHeader>
@@ -440,7 +474,8 @@ function InstanceSection() {
           <Server className="h-5 w-5" /> Running Instances
         </CardTitle>
         <CardDescription>
-          Active VS Code Server pods. Students launch these from assignments.
+          Active VS Code Server pods, grouped by the image they run on. Students
+          launch these from assignments.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -448,64 +483,93 @@ function InstanceSection() {
           <div className="flex items-center gap-2 text-muted-foreground py-4">
             <Loader2 className="h-4 w-4 animate-spin" /> Loading instances...
           </div>
-        ) : instances && (instances as any[]).length > 0 ? (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Instance ID</TableHead>
-                <TableHead>User</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Created</TableHead>
-                <TableHead />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {(instances as any[]).map((inst: any) => (
-                <TableRow key={inst.instance_id}>
-                  <TableCell className="font-mono text-xs">
-                    {inst.instance_id}
-                  </TableCell>
-                  <TableCell>{inst.user_id}</TableCell>
-                  <TableCell>
-                    <Badge
-                      variant={
-                        inst.status === "Running" ? "default" : "secondary"
-                      }
-                    >
-                      {inst.status}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-sm text-muted-foreground">
-                    {inst.created_at
-                      ? new Date(inst.created_at).toLocaleString()
-                      : "—"}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex items-center justify-end gap-2">
-                      {inst.url && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => window.open(inst.url, "_blank")}
-                        >
-                          Open
-                        </Button>
-                      )}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-destructive"
-                        onClick={() => deleteMutation.mutate(inst.instance_id)}
-                        disabled={deleteMutation.isPending}
-                      >
-                        <Square className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+        ) : groupedInstances.length > 0 ? (
+          <div className="flex flex-col gap-6">
+            {groupedInstances.map(({ image, items }) => (
+              <div key={image} className="flex flex-col gap-2">
+                <div className="flex items-center gap-2">
+                  <FileCode className="h-4 w-4 text-muted-foreground" />
+                  <span className="text-sm font-medium">
+                    {image === "unknown" ? (
+                      <span className="text-muted-foreground italic">
+                        Unknown image
+                      </span>
+                    ) : (
+                      image
+                    )}
+                  </span>
+                  <Badge variant="outline" className="text-xs">
+                    {items.length} instance{items.length !== 1 ? "s" : ""}
+                  </Badge>
+                </div>
+                <div className="rounded-md border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Instance ID</TableHead>
+                        <TableHead>User</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead>Created</TableHead>
+                        <TableHead />
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {items.map((inst: any) => (
+                        <TableRow key={inst.instance_id}>
+                          <TableCell className="font-mono text-xs">
+                            {inst.instance_id}
+                          </TableCell>
+                          <TableCell>{inst.user_id}</TableCell>
+                          <TableCell>
+                            <Badge
+                              variant={
+                                inst.status === "Running"
+                                  ? "default"
+                                  : "secondary"
+                              }
+                            >
+                              {inst.status}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-sm text-muted-foreground">
+                            {inst.created_at
+                              ? new Date(inst.created_at).toLocaleString()
+                              : "—"}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="flex items-center justify-end gap-2">
+                              {inst.url && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() =>
+                                    window.open(inst.url, "_blank")
+                                  }
+                                >
+                                  Open
+                                </Button>
+                              )}
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="text-destructive"
+                                onClick={() =>
+                                  deleteMutation.mutate(inst.instance_id)
+                                }
+                                disabled={deleteMutation.isPending}
+                              >
+                                <Square className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              </div>
+            ))}
+          </div>
         ) : (
           <p className="text-sm text-muted-foreground py-2">
             No running instances.

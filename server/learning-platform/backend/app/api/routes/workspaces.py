@@ -121,13 +121,39 @@ async def create_instance(
 
 
 @router.get("/instances")
-async def list_instances(current_user: CurrentUser) -> Any:
-    """inst-list: List running instances (students see own, others see all)."""
+async def list_instances(
+    session: SessionDep,
+    current_user: CurrentUser,
+    assignment_id: str | None = None,
+) -> Any:
+    """inst-list: List running instances (students see own, others see all).
+
+    Optionally filter by assignment_id (platform UUID) so a learner can ask
+    "do I already have a workspace for THIS assignment?" without confusing it
+    with an instance launched from a different assignment.
+    """
+    vm_assignment_id: str | None = None
+    if assignment_id:
+        from app.models import Assignment
+        import uuid as _uuid
+        try:
+            assignment = session.get(Assignment, _uuid.UUID(assignment_id))
+            if assignment and assignment.vm_assignment_id:
+                vm_assignment_id = assignment.vm_assignment_id
+            else:
+                # Unknown / unmapped assignment: return empty rather than leak
+                # other workspaces.
+                return []
+        except (ValueError, AttributeError):
+            return []
+
     try:
         if current_user.role == UserRole.STUDENT:
             user_slug = current_user.email.split("@")[0].lower().replace(".", "-")
-            return await vscode_manager.list_instances(user_id=user_slug)
-        return await vscode_manager.list_instances()
+            return await vscode_manager.list_instances(
+                user_id=user_slug, assignment_id=vm_assignment_id
+            )
+        return await vscode_manager.list_instances(assignment_id=vm_assignment_id)
     except VSCodeManagerError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)
 

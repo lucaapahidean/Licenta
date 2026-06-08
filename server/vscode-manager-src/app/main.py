@@ -33,15 +33,29 @@ app.include_router(evaluation_router)
 app.include_router(moss_router)
 
 # K8s Setup
+configuration = client.Configuration()
 try:
-    config.load_incluster_config()
+    config.load_incluster_config(client_configuration=configuration)
 except config.ConfigException:
-    config.load_kube_config()
+    config.load_kube_config(client_configuration=configuration)
+client.Configuration.set_default(configuration)
 
-core_v1_api = client.CoreV1Api()
-apps_v1_api = client.AppsV1Api()
-networking_v1_api = client.NetworkingV1Api()
-batch_v1_api = client.BatchV1Api()
+api_client = client.ApiClient(configuration=configuration)
+
+# Some kubernetes-client versions (notably 36.x) generate APIs that drop the
+# bearer token from auth_settings(), leaving requests unauthenticated. Pin
+# Authorization on the ApiClient directly so every call carries the token
+# regardless of generated-code regressions.
+_token = configuration.api_key.get("authorization") if configuration.api_key else None
+if _token:
+    _scheme, _, _rest = _token.partition(" ")
+    _auth_header = _token if _scheme.lower() == "bearer" and _rest else f"Bearer {_token}"
+    api_client.set_default_header("Authorization", _auth_header)
+
+core_v1_api = client.CoreV1Api(api_client)
+apps_v1_api = client.AppsV1Api(api_client)
+networking_v1_api = client.NetworkingV1Api(api_client)
+batch_v1_api = client.BatchV1Api(api_client)
 init_evaluation_router(core_v1_api, apps_v1_api, batch_v1_api, networking_v1_api)
 init_moss_router(core_v1_api, batch_v1_api)
 
@@ -62,6 +76,8 @@ class VSCodeServerResponse(BaseModel):
 class InstanceSummary(BaseModel):
     instance_id: str
     user_id: str
+    image_name: Optional[str] = None
+    assignment_id: Optional[str] = None
     created_at: str
     status: str
 
@@ -526,14 +542,18 @@ exec "$CODE_BIN" serve-web \\
         )
 
     # Create Deployment
+    deployment_labels = {
+        "app": "vscode-server",
+        "instance": instance_id,
+        "user": user_id,
+        "image": safe_name,
+    }
+    if assignment_id:
+        deployment_labels["assignment"] = sanitize_name(assignment_id)
     deployment = client.V1Deployment(
         metadata=client.V1ObjectMeta(
             name=instance_id,
-            labels={
-                "app": "vscode-server",
-                "instance": instance_id,
-                "user": user_id
-            }
+            labels=deployment_labels,
         ),
         spec=client.V1DeploymentSpec(
             replicas=1,
@@ -631,11 +651,16 @@ exec "$CODE_BIN" serve-web \\
     )
 
 @app.get("/instances", response_model=List[InstanceSummary])
-def list_instances(user_id: Optional[str] = None):
+def list_instances(
+    user_id: Optional[str] = None,
+    assignment_id: Optional[str] = None,
+):
     label_selector = "app=vscode-server"
     if user_id:
         label_selector += f",user={user_id}"
-    
+    if assignment_id:
+        label_selector += f",assignment={sanitize_name(assignment_id)}"
+
     deployments = apps_v1_api.list_namespaced_deployment(NAMESPACE, label_selector=label_selector)
     results = []
     for dep in deployments.items:
@@ -644,9 +669,22 @@ def list_instances(user_id: Optional[str] = None):
         if dep.status.ready_replicas != dep.spec.replicas:
             status = "Unhealthy/Starting"
 
+        # Prefer the label set at creation; fall back to parsing the container
+        # image reference for older deployments that predate the label.
+        image_name = meta.labels.get("image")
+        if not image_name:
+            try:
+                container_image = dep.spec.template.spec.containers[0].image or ""
+                ref = container_image.rsplit("/", 1)[-1]
+                image_name = ref.split(":", 1)[0] or None
+            except (AttributeError, IndexError):
+                image_name = None
+
         results.append(InstanceSummary(
             instance_id=meta.labels.get("instance"),
             user_id=meta.labels.get("user"),
+            image_name=image_name,
+            assignment_id=meta.labels.get("assignment"),
             created_at=get_time_ago(meta.creation_timestamp),
             status=status
         ))
