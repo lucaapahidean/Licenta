@@ -595,11 +595,13 @@ aws s3 ls "s3://${BUCKET}/dumps/" --recursive | head
 
 ### 7.5 Postgres version note
 
-The CronJob's image is `quay.io/minio/mc` (Alpine-based) and installs
-`postgresql17-client` at start-up. `pg_dump` is backward-compatible with
-older servers, so this works for any Postgres 14–17 in `platform-db`.
-If you upgrade `platform-db` past 17, bump the `apk add` package name in
-`platform-db-dump-cronjob.yaml` accordingly.
+Both CronJobs use `docker.io/postgres:17-alpine` as the base image:
+`pg_dump` is bundled (correct major version), `tar` and `gzip` are in
+the alpine base, and `mc` is downloaded as a single static binary at
+run time. `pg_dump` is backward-compatible with older servers, so this
+works for any Postgres ≤ 17 in `platform-db`. If you upgrade
+`platform-db` past 17, bump the image tag in both
+`platform-db-dump-cronjob.yaml` and the §8.1 restore Job to match.
 
 ---
 
@@ -660,12 +662,17 @@ spec:
       restartPolicy: Never
       containers:
       - name: restore
-        image: quay.io/minio/mc:latest
+        image: docker.io/postgres:17-alpine
         command:
         - /bin/sh
         - -ec
         - |
-          apk add --no-cache postgresql17-client >/dev/null
+          # Install mc static binary
+          apk add --no-cache curl ca-certificates >/dev/null
+          curl -fsSL https://dl.min.io/client/mc/release/linux-amd64/mc \
+            -o /usr/local/bin/mc
+          chmod +x /usr/local/bin/mc
+
           mc alias set minio "\${MINIO_URL}" "\${MINIO_ACCESS}" "\${MINIO_SECRET}" >/dev/null
 
           # Drop and recreate the database to start from a known-clean state.
