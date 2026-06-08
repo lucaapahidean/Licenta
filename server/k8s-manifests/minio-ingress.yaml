@@ -1,0 +1,48 @@
+# ═══════════════════════════════════════════════════════════════
+#  MinIO Ingress — exposes the in-cluster MinIO at
+#  https://minio.k8s.local so the velero CLI on k8s-cp can follow
+#  the presigned URLs Velero generates for backup logs / describe.
+#
+#  Velero itself continues to talk to MinIO via the in-cluster
+#  Service (http://minio.minio.svc:9000); this Ingress is only
+#  used by clients that live outside the pod network — primarily
+#  the velero CLI and, optionally, a browser pointed at the MinIO
+#  console.
+#
+#  Prerequisites (see backup-setup.md §6):
+#    Secret  minio-tls  in the `minio` namespace — TLS cert/key
+#                       with SAN minio.k8s.local.
+#
+#  Apply:
+#    kubectl apply -f minio-ingress.yaml
+# ═══════════════════════════════════════════════════════════════
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: minio
+  namespace: minio
+  annotations:
+    # Velero uploads multi-megabyte Kopia blobs; default 1 MiB body limit
+    # would reject them. 0 = unlimited.
+    nginx.ingress.kubernetes.io/proxy-body-size: "0"
+    # File-level PV backups can take a while on warm-up; give the proxy
+    # enough headroom to wait without timing out.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts:
+    - minio.k8s.local
+    secretName: minio-tls
+  rules:
+  - host: minio.k8s.local
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: minio
+            port:
+              number: 9000

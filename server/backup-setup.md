@@ -382,9 +382,103 @@ from MinIO.
 
 ---
 
-## 6. Recovery procedures
+## 6. Expose MinIO via Ingress for `velero` CLI ergonomics
 
-### 6.1 Selective restore — single namespace or PVC
+After §5 the system backs up + mirrors as intended, but running
+`velero backup logs` or `velero backup describe --details` from
+`k8s-cp` produces `no such host` errors. The reason: Velero
+generates presigned S3 URLs against the in-cluster Service hostname
+(`http://minio.minio.svc:9000/...`), which only resolves from inside
+the cluster. This section exposes MinIO at `https://minio.k8s.local`
+through the existing NGINX Ingress controller and points Velero at
+that public URL when it signs.
+
+> Optional — the data path works without this. Only the CLI's log /
+> describe fetches are affected. Skip if you only ever read backup
+> activity via `kubectl -n velero logs deploy/velero`.
+
+### 6.1 Generate the TLS certificate
+
+```bash
+cd ~/Licenta/server/backup-setup
+openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+  -keyout minio.key -out minio.crt \
+  -config minio-cert.conf -extensions v3_req
+```
+
+### 6.2 Create the TLS Secret in the `minio` namespace
+
+```bash
+kubectl create secret tls minio-tls -n minio \
+  --cert=minio.crt --key=minio.key
+```
+
+### 6.3 Apply the Ingress
+
+```bash
+cd ~/Licenta/server
+kubectl apply -f k8s-manifests/minio-ingress.yaml
+kubectl -n minio get ingress minio
+```
+
+### 6.4 Resolve `minio.k8s.local` on `k8s-cp` and trust the cert
+
+The Ingress controller runs in `hostNetwork` mode pinned to `k8s-w1`,
+so the hostname resolves to that worker's IP. From `k8s-cp` we can
+reach it via the tenant-internal address.
+
+```bash
+echo "10.10.10.20 minio.k8s.local" | sudo tee -a /etc/hosts
+
+sudo cp ~/Licenta/server/backup-setup/minio.crt \
+  /etc/pki/ca-trust/source/anchors/minio.crt
+sudo update-ca-trust
+
+# Smoke test the Ingress + cert chain
+curl https://minio.k8s.local/minio/health/ready
+# expect: HTTP 200, no body
+```
+
+If you also want to browse the MinIO console from your laptop,
+repeat the `/etc/hosts` (pointing at `k8s-w1`'s **floating** IP) and
+trust-store steps there.
+
+### 6.5 Point the BackupStorageLocation at the public URL
+
+```bash
+kubectl -n velero patch backupstoragelocation default --type=merge \
+  -p '{"spec":{"objectStorage":{"bucket":"velero"},"config":{"publicUrl":"https://minio.k8s.local"}}}'
+
+# Confirm
+kubectl -n velero get backupstoragelocation default \
+  -o jsonpath='{.spec.config.publicUrl}'; echo
+velero backup-location get
+# PHASE should re-validate to Available
+```
+
+### 6.6 Test the CLI
+
+```bash
+velero backup describe initial-verify --details | head -40
+velero backup logs    initial-verify | head -40
+```
+
+No more `no such host` — `Phase: Completed`, no errors. Wipe the
+on-disk key now that it's in the Secret:
+
+```bash
+shred -u ~/Licenta/server/backup-setup/minio.key
+```
+
+The `minio.crt` can stay on disk under `backup-setup/` for re-use
+(restore drills, trusting on additional clients); the `minio.key`
+should not.
+
+---
+
+## 7. Recovery procedures
+
+### 7.1 Selective restore — single namespace or PVC
 
 Use this when a deployment is corrupted or a PVC got wiped but the rest of
 the cluster is fine.
@@ -415,7 +509,7 @@ kubectl scale deploy/platform-backend --replicas=1
 kubectl rollout status deploy/platform-backend
 ```
 
-### 6.2 Full disaster recovery — fresh cluster from S3 archive
+### 7.2 Full disaster recovery — fresh cluster from S3 archive
 
 Use this after a total loss of the original cluster. Because the archive
 lives in S3 — which is independent of any Kubernetes you control — we
@@ -491,7 +585,7 @@ directly at the S3 bucket.
    new cluster by following §§3–5 again so the in-cluster MinIO is
    populated and the daily S3 mirror resumes from the new cluster.
 
-### 6.3 Validating restores periodically
+### 7.3 Validating restores periodically
 
 A backup that has never been restored is not a backup. Run a quarterly
 drill:
@@ -504,7 +598,7 @@ drill:
 
 ---
 
-## 7. Day-2 operations
+## 8. Day-2 operations
 
 ```bash
 # How are backups doing?
@@ -542,7 +636,7 @@ a self-reference.
 
 ---
 
-## 8. Troubleshooting
+## 9. Troubleshooting
 
 | Symptom                                                                          | Fix                                                                                                                              |
 |----------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------|
