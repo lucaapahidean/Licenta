@@ -55,9 +55,30 @@ EVALUATIONS_BASE = os.environ.get("EVALUATIONS_PATH", "/data/evaluations")
 # Path to the runner script inside *this* container (baked into manager image)
 RUNNER_SCRIPT_PATH = os.path.join(os.path.dirname(__file__), "evaluate_runner.py")
 
-# Delimiters matching the runner's output
+# Delimiters matching the runner's output (kept as a fallback when the
+# report file can't be read; the primary transport is a file on the PVC).
 RESULT_DELIM_START = "===EVALUATION_RESULT_START==="
 RESULT_DELIM_END = "===EVALUATION_RESULT_END==="
+
+# Per-submission directory on the evaluations PVC, holding the student
+# source tarball and the runner's report.json. Owned by the manager;
+# mounted into the eval Job via subPath.
+SUBMISSIONS_SUBDIR = "_submissions"
+
+# Image used for the lightweight init container that stages hidden tests
+# into the sandboxed emptyDir.
+INIT_IMAGE = os.environ.get("EVALUATION_INIT_IMAGE", f"{EXTERNAL_REGISTRY}/alpine:latest")
+
+# Non-root user the runner drops to before executing student-controlled
+# commands inside the eval Job. UID is high enough to avoid clashing with
+# default devcontainer users like "vscode" (1000) or "node" (1000).
+SANDBOX_USER = "student"
+SANDBOX_UID = 2000
+
+
+def _submission_dir(submission_id: str) -> Path:
+    """Path on the manager's filesystem (PVC mounted at EVALUATIONS_BASE)."""
+    return Path(EVALUATIONS_BASE) / SUBMISSIONS_SUBDIR / submission_id
 
 
 def init_evaluation_router(core_api, apps_api, batch_api, net_api):
@@ -443,22 +464,22 @@ def create_submission(
     # Generate submission ID
     submission_id = f"sub-{sanitize_name(user_id)}-{uuid.uuid4().hex[:8]}"
 
-    # Store the snapshot for later MOSS analysis
-    import base64 as _b64
-    try:
-        from moss import router as _moss_router
-        from moss import _snapshot_dir, sanitize_name as _san
-        from pathlib import Path
-        import json as _json, shutil as _shutil
-        from datetime import datetime as _dt, timezone as _tz
+    # Persist the source tarball on the PVC: this is what the eval Job
+    # reads (mounted at /source via subPath) and what MOSS analyses later.
+    # Using the PVC instead of a ConfigMap removes the 1 MiB cap.
+    sub_dir = _submission_dir(submission_id)
+    sub_dir.mkdir(parents=True, exist_ok=True)
+    (sub_dir / "source.tar.gz").write_bytes(source_tar)
 
+    # Store the snapshot for later MOSS analysis (latest submission per user)
+    try:
+        from moss import sanitize_name as _san
         safe_assignment = _san(assignment_id)
         safe_user = _san(user_id)
-        snap_base = os.environ.get("EVALUATIONS_PATH", "/data/evaluations")
-        dest = Path(snap_base) / "_snapshots" / safe_assignment / safe_user
+        dest = Path(EVALUATIONS_BASE) / "_snapshots" / safe_assignment / safe_user
 
         if dest.exists():
-            _shutil.rmtree(dest)
+            shutil.rmtree(dest)
         dest.mkdir(parents=True, exist_ok=True)
 
         (dest / "source.tar.gz").write_bytes(source_tar)
@@ -466,10 +487,10 @@ def create_submission(
             "submission_id": submission_id,
             "assignment_id": assignment_id,
             "user_id": user_id,
-            "stored_at": _dt.now(_tz.utc).isoformat(),
+            "stored_at": datetime.now(timezone.utc).isoformat(),
             "size_bytes": len(source_tar),
         }
-        (dest / "metadata.json").write_text(_json.dumps(meta, indent=2))
+        (dest / "metadata.json").write_text(json.dumps(meta, indent=2))
         logger.info(f"Stored MOSS snapshot for {submission_id}")
     except Exception as e:
         # Non-fatal — don't break the submission if snapshot storage fails
@@ -482,11 +503,11 @@ def create_submission(
             user_id=user_id,
             instance_id=instance_id,
             image_name=image_name,
-            source_tar=source_tar,
-            eval_path=eval_path,
         )
     except Exception as e:
         logger.error(f"Failed to create evaluation job: {e}")
+        # Clean up the source tarball we just wrote so it doesn't accumulate
+        shutil.rmtree(sub_dir, ignore_errors=True)
         raise HTTPException(status_code=500, detail=f"Failed to create evaluation job: {e}")
 
     logger.info(
@@ -512,10 +533,17 @@ def _create_evaluation_job(
     user_id: str,
     instance_id: str,
     image_name: str,
-    source_tar: bytes,
-    eval_path: Path,
 ) -> str:
-    """Create the K8s Job that runs the evaluation pipeline."""
+    """Create the K8s Job that runs the evaluation pipeline.
+
+    Volume layout:
+      - evaluations PVC, subPath=<assignment>          → /eval-src  (init only, ro)
+      - evaluations PVC, subPath=_submissions/<sub_id> → /source    (main, ro: source.tar.gz)
+                                                       → /reports   (main, rw: report.json)
+      - emptyDir                                       → /eval-private (root-owned 0700)
+      - emptyDir                                       → /workspace
+      - runner / entry ConfigMaps                      → /runner, /entry
+    """
     safe_image = sanitize_name(image_name)
     job_name = f"eval-{submission_id}"
     image_ref = f"{EXTERNAL_REGISTRY}/{safe_image}:latest"
@@ -527,15 +555,6 @@ def _create_evaluation_job(
         "user": sanitize_name(user_id),
         "instance": instance_id,
     }
-
-    # ── ConfigMap: student source code (base64-encoded tar.gz) ──────
-    source_cm_name = f"{submission_id}-source"
-    source_b64 = base64.b64encode(source_tar).decode("utf-8")
-    source_cm = client.V1ConfigMap(
-        metadata=client.V1ObjectMeta(name=source_cm_name, labels=labels),
-        binary_data={"source.tar.gz": source_b64},
-    )
-    core_v1_api.create_namespaced_config_map(NAMESPACE, source_cm)
 
     # ── ConfigMap: evaluation runner script ─────────────────────────
     runner_cm_name = f"{submission_id}-runner"
@@ -564,17 +583,35 @@ echo ""
 echo "Extracting student workspace snapshot..."
 mkdir -p /workspace
 cd /workspace
-tar xzf /source/source.tar.gz 2>/dev/null || tar xzf /source/source.tar.gz --strip-components=0
+tar xzf /source/source.tar.gz
 echo "Workspace contents:"
 find /workspace -type f | head -50
 
-# 2. Run the evaluation pipeline
+# 2. Create the sandbox user and hand /workspace to it. The hidden tests
+#    live in /eval-private (root:root 0700, staged by the init container),
+#    so a misbehaving student binary can't read them.
+if ! id -u {SANDBOX_USER} >/dev/null 2>&1; then
+    if command -v useradd >/dev/null 2>&1; then
+        useradd -m -u {SANDBOX_UID} -s /bin/bash {SANDBOX_USER}
+    elif command -v adduser >/dev/null 2>&1; then
+        adduser -D -u {SANDBOX_UID} -s /bin/sh {SANDBOX_USER}
+    else
+        echo "ERROR: cannot create sandbox user — image lacks useradd/adduser" >&2
+        exit 1
+    fi
+fi
+chown -R {SANDBOX_USER}:{SANDBOX_USER} /workspace
+
+# 3. Run the evaluation pipeline as root. The runner uses runuser to
+#    drop privileges per-command for build/lint/test-suite stages.
 echo ""
 echo "Starting evaluation..."
+export SANDBOX_USER={SANDBOX_USER}
+export REPORT_PATH=/reports/report.json
 python3 /runner/evaluate_runner.py \\
-    --pipeline /evaluation/pipeline.json \\
+    --pipeline /eval-private/pipeline.json \\
     --workspace /workspace \\
-    --evaluation /evaluation
+    --evaluation /eval-private
 
 echo ""
 echo "=== Evaluation Job Complete ==="
@@ -587,6 +624,42 @@ echo "=== Evaluation Job Complete ==="
 
     # ── Build the Job spec ──────────────────────────────────────────
     eval_subpath = sanitize_name(assignment_id)
+    submission_subpath = f"{SUBMISSIONS_SUBDIR}/{submission_id}"
+
+    # initContainer: copy the evaluation bundle from the PVC into a
+    # private emptyDir owned by root with 0700 permissions. The main
+    # container then never sees the PVC path directly, so the unprivileged
+    # student user can't read hidden tests via /evaluation.
+    init_container = client.V1Container(
+        name="stage-evaluation",
+        image=INIT_IMAGE,
+        image_pull_policy="IfNotPresent",
+        command=[
+            "sh", "-c",
+            "set -e; "
+            "cp -R /eval-src/. /eval-private/; "
+            "chown -R 0:0 /eval-private; "
+            "chmod -R go-rwx /eval-private; "
+            "chmod 700 /eval-private; "
+            "echo 'Evaluation bundle staged to /eval-private'"
+        ],
+        volume_mounts=[
+            client.V1VolumeMount(
+                name="evaluations",
+                mount_path="/eval-src",
+                read_only=True,
+                sub_path=eval_subpath,
+            ),
+            client.V1VolumeMount(
+                name="eval-private",
+                mount_path="/eval-private",
+            ),
+        ],
+        resources=client.V1ResourceRequirements(
+            limits={"cpu": "200m", "memory": "64Mi"},
+            requests={"cpu": "50m", "memory": "32Mi"},
+        ),
+    )
 
     job = client.V1Job(
         metadata=client.V1ObjectMeta(name=job_name, labels=labels),
@@ -598,23 +671,33 @@ echo "=== Evaluation Job Complete ==="
                 metadata=client.V1ObjectMeta(labels=labels),
                 spec=client.V1PodSpec(
                     restart_policy="Never",
+                    init_containers=[init_container],
                     containers=[
                         client.V1Container(
                             name="evaluator",
                             image=image_ref,
                             image_pull_policy="Always",
                             command=["/bin/bash", "/entry/entrypoint.sh"],
+                            security_context=client.V1SecurityContext(
+                                run_as_user=0,
+                                run_as_group=0,
+                            ),
                             volume_mounts=[
                                 client.V1VolumeMount(
-                                    name="source",
+                                    name="evaluations",
                                     mount_path="/source",
                                     read_only=True,
+                                    sub_path=f"{submission_subpath}",
                                 ),
                                 client.V1VolumeMount(
-                                    name="evaluation",
-                                    mount_path="/evaluation",
+                                    name="evaluations",
+                                    mount_path="/reports",
+                                    sub_path=f"{submission_subpath}",
+                                ),
+                                client.V1VolumeMount(
+                                    name="eval-private",
+                                    mount_path="/eval-private",
                                     read_only=True,
-                                    sub_path=eval_subpath,
                                 ),
                                 client.V1VolumeMount(
                                     name="runner",
@@ -639,14 +722,14 @@ echo "=== Evaluation Job Complete ==="
                     ],
                     volumes=[
                         client.V1Volume(
-                            name="source",
-                            config_map=client.V1ConfigMapVolumeSource(name=source_cm_name),
-                        ),
-                        client.V1Volume(
-                            name="evaluation",
+                            name="evaluations",
                             persistent_volume_claim=client.V1PersistentVolumeClaimVolumeSource(
                                 claim_name="evaluations-pvc",
                             ),
+                        ),
+                        client.V1Volume(
+                            name="eval-private",
+                            empty_dir=client.V1EmptyDirVolumeSource(),
                         ),
                         client.V1Volume(
                             name="runner",
@@ -672,8 +755,9 @@ echo "=== Evaluation Job Complete ==="
 
     created_job = batch_v1_api.create_namespaced_job(NAMESPACE, job)
 
-    # Set ownerReferences on all ConfigMaps so they are automatically
-    # garbage-collected when the Job is deleted (by ttlSecondsAfterFinished)
+    # Set ownerReferences on ConfigMaps so they are garbage-collected
+    # when the Job is deleted (by ttlSecondsAfterFinished). The PVC
+    # source/report files are cleaned up separately — see _cleanup_submission_dir.
     owner_ref = {
         "apiVersion": "batch/v1",
         "kind": "Job",
@@ -681,7 +765,7 @@ echo "=== Evaluation Job Complete ==="
         "uid": created_job.metadata.uid,
         "blockOwnerDeletion": True,
     }
-    for cm_name in [source_cm_name, runner_cm_name, entrypoint_cm_name]:
+    for cm_name in [runner_cm_name, entrypoint_cm_name]:
         core_v1_api.patch_namespaced_config_map(
             cm_name, NAMESPACE,
             {"metadata": {"ownerReferences": [owner_ref]}}
@@ -742,6 +826,24 @@ def _parse_report_from_logs(logs: str) -> Optional[dict]:
         return None
 
 
+def _read_report(submission_id: str, job_name: str) -> Optional[dict]:
+    """Prefer the report.json the runner writes to the PVC; fall back to
+    parsing it out of pod logs if the file isn't there (older jobs, or
+    the runner died before writing it)."""
+    report_file = _submission_dir(submission_id) / "report.json"
+    if report_file.exists():
+        try:
+            with open(report_file) as f:
+                return json.load(f)
+        except (OSError, json.JSONDecodeError) as e:
+            logger.warning(f"Failed to read report file for {submission_id}: {e}")
+
+    logs = _get_job_logs(job_name)
+    if logs:
+        return _parse_report_from_logs(logs)
+    return None
+
+
 @router.get("/submissions/{submission_id}", response_model=SubmissionDetail)
 def get_submission(submission_id: str):
     """Get detailed submission results including the evaluation report."""
@@ -759,9 +861,7 @@ def get_submission(submission_id: str):
 
     report = None
     if status in ("Completed", "Failed"):
-        logs = _get_job_logs(job_name)
-        if logs:
-            report = _parse_report_from_logs(logs)
+        report = _read_report(submission_id, job_name)
 
     return SubmissionDetail(
         submission_id=submission_id,
@@ -787,13 +887,11 @@ def get_submission_status(submission_id: str):
     result = {"submission_id": submission_id, "status": status}
 
     if status in ("Completed", "Failed"):
-        logs = _get_job_logs(job_name)
-        if logs:
-            report = _parse_report_from_logs(logs)
-            if report:
-                result["earned_points"] = report.get("earned_points")
-                result["total_points"] = report.get("total_points")
-                result["percentage"] = report.get("percentage")
+        report = _read_report(submission_id, job_name)
+        if report:
+            result["earned_points"] = report.get("earned_points")
+            result["total_points"] = report.get("total_points")
+            result["percentage"] = report.get("percentage")
 
     return result
 
@@ -848,11 +946,9 @@ def list_submissions(user_id: Optional[str] = None, assignment_id: Optional[str]
 
         score = None
         if status == "Completed":
-            logs = _get_job_logs(job.metadata.name)
-            if logs:
-                report = _parse_report_from_logs(logs)
-                if report:
-                    score = f"{report['earned_points']}/{report['total_points']}"
+            report = _read_report(submission_id, job.metadata.name)
+            if report:
+                score = f"{report['earned_points']}/{report['total_points']}"
 
         results.append(SubmissionSummary(
             submission_id=submission_id,

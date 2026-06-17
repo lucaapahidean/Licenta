@@ -8,22 +8,37 @@ code in /workspace, and emits a JSON report to stdout between delimiters
 so the manager API can parse it from pod logs.
 
 Usage:
+    SANDBOX_USER=student REPORT_PATH=/reports/report.json \
     python3 evaluate_runner.py \
-        --pipeline /evaluation/pipeline.json \
+        --pipeline /eval-private/pipeline.json \
         --workspace /workspace \
-        --evaluation /evaluation
+        --evaluation /eval-private
 """
 
 import argparse
 import difflib
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
 import time
 import traceback
 from pathlib import Path
+
+# ── Sandboxing ───────────────────────────────────────────────────────────
+# When SANDBOX_USER is set in the environment, build/lint/test-suite
+# commands are wrapped with `runuser -u <user>` so the student-controlled
+# code they execute runs as an unprivileged user that cannot read the
+# root-owned /eval-private directory containing hidden tests.
+SANDBOX_USER = os.environ.get("SANDBOX_USER") or None
+
+
+def _sandbox_wrap(cmd: str) -> str:
+    if not SANDBOX_USER:
+        return cmd
+    return f"runuser -u {SANDBOX_USER} -- bash -c {shlex.quote(cmd)}"
 
 # ── Delimiters for extracting the JSON report from pod logs ──────────────
 RESULT_DELIM_START = "===EVALUATION_RESULT_START==="
@@ -124,7 +139,7 @@ class StageRunner:
 
     def run_build(self, stage: dict) -> dict:
         code, stdout, stderr, elapsed = run_command(
-            stage["command"],
+            _sandbox_wrap(stage["command"]),
             timeout=stage.get("timeout", 60),
             cwd=str(self.workspace),
         )
@@ -143,7 +158,7 @@ class StageRunner:
         if not test_dir.is_absolute():
             test_dir = self.evaluation / test_dir
 
-        run_cmd = stage["run"]
+        run_cmd = _sandbox_wrap(stage["run"])
         comparator = stage.get("comparator", "exact_trimmed")
         per_test_timeout = stage.get("timeout_per_test", 10)
 
@@ -234,7 +249,7 @@ class StageRunner:
 
     def run_lint(self, stage: dict) -> dict:
         code, stdout, stderr, elapsed = run_command(
-            stage["command"],
+            _sandbox_wrap(stage["command"]),
             timeout=stage.get("timeout", 60),
             cwd=str(self.workspace),
         )
@@ -411,6 +426,19 @@ def main():
     print(f"\n{'=' * 60}")
     print(f"  FINAL SCORE: {report['earned_points']} / {report['total_points']}  ({report['percentage']}%)")
     print(f"{'=' * 60}")
+
+    # Persist report to a mounted file so the manager doesn't have to
+    # scrape pod logs (which truncate large stdout). The log delimiters
+    # are still emitted below as a fallback.
+    report_path = os.environ.get("REPORT_PATH")
+    if report_path:
+        try:
+            Path(report_path).parent.mkdir(parents=True, exist_ok=True)
+            with open(report_path, "w", encoding="utf-8") as f:
+                json.dump(report, f, indent=2, ensure_ascii=False)
+            print(f"Report written to {report_path}")
+        except OSError as exc:
+            print(f"WARNING: Failed to write report file: {exc}", file=sys.stderr)
 
     # Emit structured report between delimiters for the API to parse
     print(f"\n{RESULT_DELIM_START}")
