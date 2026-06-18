@@ -40,6 +40,11 @@ export const AssignmentCreateSchema = {
             title: 'Max Points',
             default: 100
         },
+        internet_allowed: {
+            type: 'boolean',
+            title: 'Internet Allowed',
+            default: true
+        },
         course_id: {
             type: 'string',
             format: 'uuid',
@@ -114,6 +119,11 @@ export const AssignmentPublicSchema = {
             minimum: 0,
             title: 'Max Points',
             default: 100
+        },
+        internet_allowed: {
+            type: 'boolean',
+            title: 'Internet Allowed',
+            default: true
         },
         id: {
             type: 'string',
@@ -243,6 +253,17 @@ export const AssignmentUpdateSchema = {
                 }
             ],
             title: 'Image Name'
+        },
+        internet_allowed: {
+            anyOf: [
+                {
+                    type: 'boolean'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Internet Allowed'
         }
     },
     type: 'object',

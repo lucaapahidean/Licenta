@@ -1268,6 +1268,9 @@ function AssignmentSettingsCard({
   const [editDeadline, setEditDeadline] = useState(
     assignment.deadline ? toLocalDatetimeString(assignment.deadline) : "",
   )
+  const [editInternetAllowed, setEditInternetAllowed] = useState(
+    assignment.internet_allowed ?? true,
+  )
 
   const [imageSearch, setImageSearch] = useState("")
   const [imageDropdownOpen, setImageDropdownOpen] = useState(false)
@@ -1313,6 +1316,7 @@ function AssignmentSettingsCard({
         body: JSON.stringify({
           image_name: editImage || undefined,
           deadline: editDeadline ? new Date(editDeadline).toISOString() : null,
+          internet_allowed: editInternetAllowed,
         }),
       }).then(async (r) => {
         if (!r.ok) {
@@ -1345,6 +1349,7 @@ function AssignmentSettingsCard({
                     ? toLocalDatetimeString(assignment.deadline)
                     : "",
                 )
+                setEditInternetAllowed(assignment.internet_allowed ?? true)
                 setImageSearch("")
                 setEditOpen(true)
               }}
@@ -1388,6 +1393,22 @@ function AssignmentSettingsCard({
               </p>
             </div>
             <div>
+              <span className="text-sm text-muted-foreground inline-flex items-center gap-1.5">
+                Internet Access
+                <InfoTooltip>
+                  Controls whether student workspaces for this assignment can
+                  reach the internet (e.g. to install packages or extensions).
+                </InfoTooltip>
+              </span>
+              <p className="text-sm font-medium mt-0.5">
+                {(assignment.internet_allowed ?? true) ? (
+                  <span className="text-green-600">Allowed</span>
+                ) : (
+                  <span className="text-amber-600">Blocked</span>
+                )}
+              </p>
+            </div>
+            <div>
               <span className="text-sm text-muted-foreground">
                 Evaluation Status
               </span>
@@ -1417,7 +1438,7 @@ function AssignmentSettingsCard({
           <DialogHeader>
             <DialogTitle>Edit Assignment</DialogTitle>
             <DialogDescription>
-              Update workspace image and deadline.
+              Update workspace image, deadline, and internet access.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-4">
@@ -1517,6 +1538,29 @@ function AssignmentSettingsCard({
                     Clear
                   </Button>
                 )}
+              </div>
+            </div>
+            <div className="flex items-start gap-2">
+              <Checkbox
+                id="edit-internet-allowed"
+                checked={editInternetAllowed}
+                onCheckedChange={(v) => setEditInternetAllowed(v === true)}
+                className="mt-0.5"
+              />
+              <div className="grid gap-1 leading-none">
+                <Label
+                  htmlFor="edit-internet-allowed"
+                  className="flex items-center gap-1.5"
+                >
+                  Allow internet access
+                  <InfoTooltip>
+                    When enabled, student workspaces for this assignment can
+                    reach the internet (install packages, extensions, etc.).
+                    Disable to restrict workspaces to in-cluster resources
+                    only. Takes effect for workspaces launched after the
+                    change.
+                  </InfoTooltip>
+                </Label>
               </div>
             </div>
           </div>

@@ -6,6 +6,10 @@ data:
   KUBERNETES_NAMESPACE: "default"
   BASE_DOMAIN: "vscode.k8s.local"
   EVALUATIONS_PATH: "/data/evaluations"
+  # Cluster CIDRs kept reachable when an assignment denies internet access.
+  # Must match the kubeadm/Flannel cluster (see setup.md).
+  POD_CIDR: "10.244.0.0/16"
+  SERVICE_CIDR: "10.96.0.0/12"
 ---
 apiVersion: v1
 kind: ServiceAccount

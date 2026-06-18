@@ -8,6 +8,7 @@ export type AssignmentCreate = {
     title: string;
     description?: (string | null);
     max_points?: number;
+    internet_allowed?: boolean;
     course_id: string;
     image_name?: (string | null);
     deadline?: (string | null);
@@ -22,6 +23,7 @@ export type AssignmentPublic = {
     title: string;
     description?: (string | null);
     max_points?: number;
+    internet_allowed?: boolean;
     id: string;
     course_id: string;
     image_name: (string | null);
@@ -45,6 +47,7 @@ export type AssignmentUpdate = {
     deadline?: (string | null);
     max_points?: (number | null);
     image_name?: (string | null);
+    internet_allowed?: (boolean | null);
 };
 
 export type Body_evaluations_upload_evaluation = {
