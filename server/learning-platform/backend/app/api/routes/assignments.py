@@ -3,10 +3,11 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Form, HTTPException
+from fastapi import APIRouter, Form, HTTPException, Response
 from sqlmodel import col, func, select
 
 from app.api.deps import CurrentUser, ProfessorUser, SessionDep
+from app.core import seb
 from app.services import vscode_manager
 from app.services.vscode_manager import VSCodeManagerError
 from app.models import (
@@ -24,6 +25,7 @@ from app.models import (
     Notification,
     NotificationType,
     PublishAssignmentBody,
+    SebConfigPublic,
     StudentGroup,
     StudentGroupMembership,
     UserRole,
@@ -63,6 +65,40 @@ def _student_visible_assignment_ids(session, student_id: uuid.UUID):
     return select(AssignmentGroup.assignment_id).where(
         AssignmentGroup.group_id == group_id
     )
+
+
+def _assert_can_view(session, current_user, a: Assignment) -> None:
+    """Raise 403/404 unless the user may view this assignment (same rules as
+    GET /assignments/{id})."""
+    if current_user.role == UserRole.STUDENT:
+        group_id = _student_group_id(session, current_user.id)
+        if group_id is None:
+            raise HTTPException(status_code=403, detail="Not in any group")
+        enrolled = session.exec(
+            select(Enrollment).where(
+                Enrollment.group_id == group_id,
+                Enrollment.course_id == a.course_id,
+            )
+        ).first()
+        if not enrolled:
+            raise HTTPException(status_code=403, detail="Not enrolled")
+        if a.status not in (AssignmentStatus.PUBLISHED, AssignmentStatus.CLOSED):
+            raise HTTPException(status_code=403, detail="Assignment not available")
+        visible = session.exec(
+            select(AssignmentGroup).where(
+                AssignmentGroup.assignment_id == a.id,
+                AssignmentGroup.group_id == group_id,
+            )
+        ).first()
+        if not visible:
+            raise HTTPException(
+                status_code=403,
+                detail="Assignment not available for your group",
+            )
+    elif current_user.role == UserRole.PROFESSOR:
+        course = session.get(Course, a.course_id)
+        if course and course.professor_id != current_user.id:
+            raise HTTPException(status_code=403, detail="Not your course")
 
 
 # ── List assignments ──────────────────────────────────────────
@@ -201,6 +237,52 @@ def get_assignment_groups(
                 )
             )
     return result
+
+
+# ── Safe Exam Browser config ──────────────────────────────────
+
+@router.get("/{assignment_id}/seb-config", response_model=SebConfigPublic)
+def get_seb_config(
+    session: SessionDep,
+    current_user: ProfessorUser,
+    assignment_id: uuid.UUID,
+) -> Any:
+    """Professor-only: read back this assignment's SEB keys for editing."""
+    a = session.get(Assignment, assignment_id)
+    if not a:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    _check_course_ownership(session, current_user, a.course_id)
+    return SebConfigPublic(
+        seb_required=a.seb_required,
+        seb_config_key=a.seb_config_key,
+        seb_browser_exam_keys=a.seb_browser_exam_keys,
+        seb_quit_url=a.seb_quit_url,
+    )
+
+
+@router.get("/{assignment_id}/seb-file")
+def download_seb_file(
+    session: SessionDep,
+    current_user: CurrentUser,
+    assignment_id: uuid.UUID,
+) -> Any:
+    """Download an unencrypted .seb config file that launches SEB pointed at
+    this assignment. Professors load it into the SEB Config Tool to read the
+    Config/Browser Exam keys; students open it to start the exam in SEB."""
+    a = session.get(Assignment, assignment_id)
+    if not a:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    _assert_can_view(session, current_user, a)
+
+    data = seb.generate_seb_file(a)
+    filename = f"assignment-{a.id}.seb"
+    return Response(
+        content=data,
+        media_type="application/seb",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
+    )
 
 
 # ── Create assignment ─────────────────────────────────────────

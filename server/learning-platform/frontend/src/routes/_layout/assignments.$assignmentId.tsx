@@ -4,6 +4,7 @@ import {
   CheckCircle,
   ChevronDown,
   ChevronUp,
+  Download,
   ExternalLink,
   Hammer,
   Loader2,
@@ -11,6 +12,7 @@ import {
   Play,
   Search,
   Send,
+  ShieldCheck,
   Square,
   Upload,
   UsersRound,
@@ -44,6 +46,7 @@ import { Label } from "@/components/ui/label"
 import { LoadingButton } from "@/components/ui/loading-button"
 
 import { Skeleton } from "@/components/ui/skeleton"
+import { Textarea } from "@/components/ui/textarea"
 import {
   Table,
   TableBody,
@@ -54,6 +57,8 @@ import {
 } from "@/components/ui/table"
 import useAuth from "@/hooks/useAuth"
 import useCustomToast from "@/hooks/useCustomToast"
+import { useExamLock } from "@/hooks/useExamLock"
+import { useSeb } from "@/hooks/useSeb"
 
 export const Route = createFileRoute("/_layout/assignments/$assignmentId")({
   component: AssignmentDetail,
@@ -82,6 +87,32 @@ const apiJson = (path: string, opts?: RequestInit) =>
     headers: { "Content-Type": "application/json", ...opts?.headers },
   })
 
+// Download the assignment's .seb config file (authenticated request → blob →
+// browser download). Opening the file launches Safe Exam Browser at this exam.
+async function downloadSebFile(assignmentId: string) {
+  const r = await fetch(
+    `${OpenAPI.BASE}/api/v1/assignments/${assignmentId}/seb-file`,
+    {
+      headers: {
+        Authorization: `Bearer ${localStorage.getItem("access_token")}`,
+      },
+    },
+  )
+  if (!r.ok) {
+    const body = await r.json().catch(() => ({}))
+    throw new Error(body.detail || "Could not download SEB config")
+  }
+  const blob = await r.blob()
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement("a")
+  a.href = url
+  a.download = `assignment-${assignmentId}.seb`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
+}
+
 // ── Main component ────────────────────────────────────────────
 
 function AssignmentDetail() {
@@ -93,12 +124,26 @@ function AssignmentDetail() {
   const isStudent = user?.role === "student"
   const isProfessor = user?.role === "professor" || user?.role === "admin"
 
+  const { isSeb } = useSeb()
+  const { setLocked } = useExamLock()
+
   // ── Queries ───────────────────────────────────────────────
 
   const { data: assignment, isLoading } = useQuery({
     queryKey: ["assignment", assignmentId],
     queryFn: () => apiJson(`/api/v1/assignments/${assignmentId}`),
   })
+
+  // A SEB-required assignment, opened as a student inside Safe Exam Browser, is
+  // a live exam: lock the surrounding navigation so they can't leave it. The
+  // gate (shown when not in SEB) stays unlocked so they can still get out and
+  // download the SEB config.
+  const sebRequired = !!assignment?.seb_required
+  const examLocked = isStudent && sebRequired && isSeb
+  useEffect(() => {
+    setLocked(examLocked)
+    return () => setLocked(false)
+  }, [examLocked, setLocked])
 
   // Student submissions (uses normal endpoint which sanitizes reports)
   const { data: submissions } = useQuery({
@@ -141,7 +186,9 @@ function AssignmentDetail() {
     queryKey: ["my-instances", assignmentId],
     queryFn: () =>
       api(`/api/v1/workspaces/instances?assignment_id=${assignmentId}`),
-    enabled: isStudent || canPreview,
+    // A SEB-locked assignment refuses to list instances outside SEB, so skip
+    // the query (and its 403) until the student is actually in SEB.
+    enabled: (isStudent && (!sebRequired || isSeb)) || canPreview,
   })
 
   // Groups that have visibility for this assignment (professor view)
@@ -648,10 +695,20 @@ function AssignmentDetail() {
         </Card>
       )}
 
+      {/* Student: Safe Exam Browser gate (assignment requires SEB, but the
+          student is not in SEB yet) */}
+      {isStudent &&
+        assignment.status === "published" &&
+        sebRequired &&
+        !isSeb && (
+          <SebGate assignmentId={assignmentId} title={assignment.title} />
+        )}
+
       {/* Student: Workspace Area */}
       {isStudent &&
         assignment.status === "published" &&
-        assignment.image_name && (
+        assignment.image_name &&
+        (!sebRequired || isSeb) && (
           <Card>
             <CardHeader>
               <CardTitle className="text-lg">Workspace</CardTitle>
@@ -1413,6 +1470,76 @@ function PublishDialog({
   )
 }
 
+// ── Safe Exam Browser gate (student, not in SEB) ──────────────
+
+function SebGate({
+  assignmentId,
+  title,
+}: {
+  assignmentId: string
+  title: string
+}) {
+  const { showErrorToast } = useCustomToast()
+  const [downloading, setDownloading] = useState(false)
+
+  const handleDownload = async () => {
+    setDownloading(true)
+    try {
+      await downloadSebFile(assignmentId)
+    } catch (e) {
+      showErrorToast((e as Error).message)
+    } finally {
+      setDownloading(false)
+    }
+  }
+
+  return (
+    <Card className="border-amber-300 dark:border-amber-900">
+      <CardHeader>
+        <CardTitle className="text-lg flex items-center gap-2">
+          <ShieldCheck className="h-5 w-5 text-amber-600" />
+          Safe Exam Browser required
+        </CardTitle>
+        <CardDescription>
+          “{title}” is a locked-down exam. You can only open its workspace from
+          inside Safe Exam Browser (SEB) — the platform will not start a
+          workspace for any other browser.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <ol className="list-decimal space-y-1.5 pl-5 text-sm text-muted-foreground">
+          <li>
+            Install Safe Exam Browser from{" "}
+            <a
+              href="https://safeexambrowser.org/download_en.html"
+              target="_blank"
+              rel="noreferrer"
+              className="text-primary underline"
+            >
+              safeexambrowser.org
+            </a>{" "}
+            if you don't have it yet.
+          </li>
+          <li>
+            Download the exam configuration for this assignment and open it.
+            SEB will start and bring you back here automatically.
+          </li>
+          <li>
+            Sign in inside SEB and launch your workspace. You will not be able
+            to reach other assignments until you quit the exam.
+          </li>
+        </ol>
+        <div>
+          <LoadingButton onClick={handleDownload} loading={downloading}>
+            <Download className="mr-2 h-4 w-4" />
+            Download SEB configuration
+          </LoadingButton>
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
 // ── Sub-components ────────────────────────────────────────────
 
 function StatusBadge({ status }: { status: string }) {
@@ -1478,6 +1605,30 @@ function AssignmentSettingsCard({
   const [editSharedDirAllowed, setEditSharedDirAllowed] = useState(
     assignment.shared_dir_allowed ?? true,
   )
+  const [editSebRequired, setEditSebRequired] = useState(
+    assignment.seb_required ?? false,
+  )
+  const [editSebConfigKey, setEditSebConfigKey] = useState("")
+  const [editSebBeks, setEditSebBeks] = useState("")
+  const [editSebQuitUrl, setEditSebQuitUrl] = useState("")
+  const [sebDownloading, setSebDownloading] = useState(false)
+
+  // The SEB keys are not part of the public assignment payload (they would leak
+  // to students). Fetch them from the professor-only endpoint when the dialog
+  // opens so the fields pre-fill with whatever was saved.
+  const loadSebKeys = async () => {
+    try {
+      const cfg = await apiJson(
+        `/api/v1/assignments/${assignmentId}/seb-config`,
+      )
+      setEditSebRequired(cfg.seb_required ?? false)
+      setEditSebConfigKey(cfg.seb_config_key ?? "")
+      setEditSebBeks(cfg.seb_browser_exam_keys ?? "")
+      setEditSebQuitUrl(cfg.seb_quit_url ?? "")
+    } catch {
+      // Keep whatever defaults are already in state.
+    }
+  }
 
   const [imageSearch, setImageSearch] = useState("")
   const [imageDropdownOpen, setImageDropdownOpen] = useState(false)
@@ -1525,6 +1676,10 @@ function AssignmentSettingsCard({
           deadline: editDeadline ? new Date(editDeadline).toISOString() : null,
           internet_allowed: editInternetAllowed,
           shared_dir_allowed: editSharedDirAllowed,
+          seb_required: editSebRequired,
+          seb_config_key: editSebConfigKey.trim() || null,
+          seb_browser_exam_keys: editSebBeks.trim() || null,
+          seb_quit_url: editSebQuitUrl.trim() || null,
         }),
       }).then(async (r) => {
         if (!r.ok) {
@@ -1559,6 +1714,8 @@ function AssignmentSettingsCard({
                 )
                 setEditInternetAllowed(assignment.internet_allowed ?? true)
                 setEditSharedDirAllowed(assignment.shared_dir_allowed ?? true)
+                setEditSebRequired(assignment.seb_required ?? false)
+                void loadSebKeys()
                 setImageSearch("")
                 setEditOpen(true)
               }}
@@ -1631,6 +1788,27 @@ function AssignmentSettingsCard({
                   <span className="text-green-600">Enabled</span>
                 ) : (
                   <span className="text-amber-600">Disabled</span>
+                )}
+              </p>
+            </div>
+            <div>
+              <span className="text-sm text-muted-foreground inline-flex items-center gap-1.5">
+                Safe Exam Browser
+                <InfoTooltip>
+                  When required, students can only enter and start this
+                  assignment from inside Safe Exam Browser, and the in-app
+                  navigation to other assignments/resources is hidden while the
+                  exam runs.
+                </InfoTooltip>
+              </span>
+              <p className="text-sm font-medium mt-0.5">
+                {assignment.seb_required ? (
+                  <span className="inline-flex items-center gap-1 text-amber-600">
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    Required
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">Not required</span>
                 )}
               </p>
             </div>
@@ -1812,6 +1990,110 @@ function AssignmentSettingsCard({
                 </Label>
               </div>
             </div>
+
+            {/* Safe Exam Browser */}
+            <div className="flex items-start gap-2">
+              <Checkbox
+                id="edit-seb-required"
+                checked={editSebRequired}
+                onCheckedChange={(v) => setEditSebRequired(v === true)}
+                className="mt-0.5"
+              />
+              <div className="grid gap-1 leading-none">
+                <Label
+                  htmlFor="edit-seb-required"
+                  className="flex items-center gap-1.5"
+                >
+                  Require Safe Exam Browser
+                  <InfoTooltip>
+                    When enabled, students can only enter and start this
+                    assignment from inside Safe Exam Browser. The platform
+                    refuses to launch a workspace for any other browser, and the
+                    in-app navigation to other assignments is hidden during the
+                    exam. Configure this while the assignment is still a draft.
+                  </InfoTooltip>
+                </Label>
+              </div>
+            </div>
+
+            {editSebRequired && (
+              <div className="ml-6 grid gap-4 rounded-md border border-dashed p-3">
+                <p className="text-xs text-muted-foreground">
+                  Download the .seb configuration, load it into the SEB Config
+                  Tool, then copy the Config Key (and/or Browser Exam Key) here
+                  so the platform can verify students are using a correct,
+                  unmodified SEB. Leave the keys empty to fall back to a weaker
+                  user-agent check.
+                </p>
+                <div>
+                  <LoadingButton
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    loading={sebDownloading}
+                    onClick={async () => {
+                      setSebDownloading(true)
+                      try {
+                        await downloadSebFile(assignmentId)
+                      } catch (e) {
+                        showErrorToast((e as Error).message)
+                      } finally {
+                        setSebDownloading(false)
+                      }
+                    }}
+                  >
+                    <Download className="mr-2 h-4 w-4" />
+                    Download .seb config
+                  </LoadingButton>
+                </div>
+                <div className="grid gap-2">
+                  <Label
+                    htmlFor="edit-seb-config-key"
+                    className="flex items-center gap-1.5"
+                  >
+                    Config Key
+                    <InfoTooltip>
+                      Platform-independent key from the SEB Config Tool; stable
+                      across SEB versions. Recommended for current SEB releases.
+                    </InfoTooltip>
+                  </Label>
+                  <Input
+                    id="edit-seb-config-key"
+                    placeholder="64-character hex Config Key hash"
+                    value={editSebConfigKey}
+                    onChange={(e) => setEditSebConfigKey(e.target.value)}
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <Label
+                    htmlFor="edit-seb-beks"
+                    className="flex items-center gap-1.5"
+                  >
+                    Browser Exam Keys
+                    <InfoTooltip>
+                      One Browser Exam Key per line. The BEK is specific to each
+                      SEB build/platform, so add every version you support.
+                    </InfoTooltip>
+                  </Label>
+                  <Textarea
+                    id="edit-seb-beks"
+                    placeholder="One Browser Exam Key per line"
+                    rows={3}
+                    value={editSebBeks}
+                    onChange={(e) => setEditSebBeks(e.target.value)}
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="edit-seb-quit-url">Quit URL (optional)</Label>
+                  <Input
+                    id="edit-seb-quit-url"
+                    placeholder="https://… page that ends the exam"
+                    value={editSebQuitUrl}
+                    onChange={(e) => setEditSebQuitUrl(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <DialogClose asChild>

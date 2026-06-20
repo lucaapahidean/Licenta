@@ -306,6 +306,12 @@ class AssignmentBase(SQLModel):
     # per-user shared directory (the scratch space shared across a student's
     # pods/assignments). Defaults to True, matching prior behaviour.
     shared_dir_allowed: bool = Field(default=True)
+    # When True, this assignment is locked down behind Safe Exam Browser (SEB):
+    # students may only enter/start it from within SEB, the platform refuses to
+    # launch a workspace for requests that don't carry valid SEB keys, and the
+    # in-app navigation is hidden so they cannot reach other assignments while
+    # the exam is running. Defaults to False (no SEB requirement).
+    seb_required: bool = Field(default=False)
 
 
 class AssignmentCreate(AssignmentBase):
@@ -322,6 +328,14 @@ class AssignmentUpdate(SQLModel):
     image_name: str | None = None
     internet_allowed: bool | None = None
     shared_dir_allowed: bool | None = None
+    seb_required: bool | None = None
+    # Safe Exam Browser keys/settings (professor-only). The Config Key and
+    # Browser Exam Key(s) are copy-pasted from the SEB Config Tool and used to
+    # verify the X-SafeExamBrowser-* request headers. Browser Exam Keys are
+    # newline-separated (one per SEB build/platform the professor supports).
+    seb_config_key: str | None = None
+    seb_browser_exam_keys: str | None = None
+    seb_quit_url: str | None = None
 
 
 class Assignment(AssignmentBase, table=True):
@@ -330,6 +344,12 @@ class Assignment(AssignmentBase, table=True):
         foreign_key="course.id", nullable=False, ondelete="CASCADE"
     )
     image_name: str | None = Field(default=None, max_length=200)
+    # SEB keys are kept on the table (and exposed only to the owning professor
+    # via a dedicated endpoint) so they never leak to students in the public
+    # assignment payload.
+    seb_config_key: str | None = Field(default=None, max_length=200)
+    seb_browser_exam_keys: str | None = Field(default=None, sa_column=Column(Text))
+    seb_quit_url: str | None = Field(default=None, max_length=500)
     status: AssignmentStatus = Field(default=AssignmentStatus.DRAFT)
     deadline: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     pipeline_config: dict | None = Field(default=None, sa_column=Column(JSON))
@@ -373,6 +393,16 @@ class PublishAssignmentBody(SQLModel):
     """Body for publishing an assignment — specifies which enrolled groups
     will be able to see it."""
     group_ids: list[uuid.UUID]
+
+
+class SebConfigPublic(SQLModel):
+    """Professor-only view of an assignment's Safe Exam Browser keys, returned
+    by GET /assignments/{id}/seb-config so the settings dialog can pre-fill the
+    Config Key / Browser Exam Keys / quit URL without leaking them to students."""
+    seb_required: bool = False
+    seb_config_key: str | None = None
+    seb_browser_exam_keys: str | None = None
+    seb_quit_url: str | None = None
 
 
 # ═══════════════════════════════════════════════════════════════

@@ -8,6 +8,7 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from "@/components/ui/sidebar"
+import { ExamLockProvider, useExamLock } from "@/hooks/useExamLock"
 import { isLoggedIn } from "@/hooks/useAuth"
 
 export const Route = createFileRoute("/_layout")({
@@ -19,23 +20,38 @@ export const Route = createFileRoute("/_layout")({
   },
 })
 
+function LayoutHeader() {
+  const { locked } = useExamLock()
+  return (
+    <header className="sticky top-0 z-10 flex h-16 shrink-0 items-center justify-between gap-2 border-b bg-background/95 backdrop-blur px-4">
+      {locked ? (
+        <span className="text-sm font-medium text-muted-foreground">
+          Exam in progress
+        </span>
+      ) : (
+        <SidebarTrigger className="-ml-1 text-muted-foreground" />
+      )}
+      {!locked && <NotificationBell />}
+    </header>
+  )
+}
+
 function Layout() {
   return (
-    <SidebarProvider>
-      <AppSidebar />
-      <SidebarInset>
-        <header className="sticky top-0 z-10 flex h-16 shrink-0 items-center justify-between gap-2 border-b bg-background/95 backdrop-blur px-4">
-          <SidebarTrigger className="-ml-1 text-muted-foreground" />
-          <NotificationBell />
-        </header>
-        <main className="flex-1 p-6 md:p-8">
-          <div className="mx-auto max-w-7xl">
-            <Outlet />
-          </div>
-        </main>
-        <Footer />
-      </SidebarInset>
-    </SidebarProvider>
+    <ExamLockProvider>
+      <SidebarProvider>
+        <AppSidebar />
+        <SidebarInset>
+          <LayoutHeader />
+          <main className="flex-1 p-6 md:p-8">
+            <div className="mx-auto max-w-7xl">
+              <Outlet />
+            </div>
+          </main>
+          <Footer />
+        </SidebarInset>
+      </SidebarProvider>
+    </ExamLockProvider>
   )
 }
 

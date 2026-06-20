@@ -7,9 +7,10 @@ Covers every ws-* and inst-* command from client.py.
 import logging
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form
 
 from app.api.deps import AdminUser, CurrentUser, ProfessorUser, SessionDep
+from app.core import seb
 from app.models import Message, UserRole
 from app.services import vscode_manager
 from app.services.vscode_manager import VSCodeManagerError
@@ -87,6 +88,7 @@ async def get_build_logs(
 
 @router.post("/instances")
 async def create_instance(
+    request: Request,
     session: SessionDep,
     current_user: CurrentUser,
     image_name: str = Form(...),
@@ -119,6 +121,10 @@ async def create_instance(
                         status_code=403,
                         detail="This assignment is not open for workspaces.",
                     )
+                # SEB-locked assignments may only be started from within Safe
+                # Exam Browser. Professors previewing a draft are exempt.
+                if current_user.role == UserRole.STUDENT:
+                    seb.enforce_seb(request, assignment)
                 vm_assignment_id = assignment.vm_assignment_id
                 internet_allowed = assignment.internet_allowed
                 shared_dir_allowed = assignment.shared_dir_allowed
@@ -140,6 +146,7 @@ async def create_instance(
 
 @router.get("/instances")
 async def list_instances(
+    request: Request,
     session: SessionDep,
     current_user: CurrentUser,
     assignment_id: str | None = None,
@@ -157,6 +164,10 @@ async def list_instances(
         try:
             assignment = session.get(Assignment, _uuid.UUID(assignment_id))
             if assignment and assignment.vm_assignment_id:
+                # A SEB-locked workspace (and thus its URL/token) must not be
+                # discoverable outside Safe Exam Browser. Professors are exempt.
+                if current_user.role == UserRole.STUDENT:
+                    seb.enforce_seb(request, assignment)
                 vm_assignment_id = assignment.vm_assignment_id
             else:
                 # Unknown / unmapped assignment: return empty rather than leak
