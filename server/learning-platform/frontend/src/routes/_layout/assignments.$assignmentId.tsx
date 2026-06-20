@@ -156,6 +156,8 @@ function AssignmentDetail() {
   const [launchedInstanceId, setLaunchedInstanceId] = useState<string | null>(
     null,
   )
+  // Preview-evaluation submission id (professor testing a draft pipeline).
+  const [previewSubId, setPreviewSubId] = useState<string | null>(null)
 
   const existingInstance = instances?.find?.(
     (i: any) => i.status === "Running" || i.status === "Unhealthy/Starting",
@@ -235,6 +237,7 @@ function AssignmentDetail() {
     },
     onSuccess: (data) => {
       setLaunchedInstanceId(data.instance_id)
+      setPreviewSubId(null)
       qc.invalidateQueries({ queryKey: ["my-instances"] })
     },
     onError: (e: Error) => showErrorToast(e.message),
@@ -265,6 +268,7 @@ function AssignmentDetail() {
     onSuccess: () => {
       setLaunchedInstanceId(null)
       setInstanceReady(false)
+      setPreviewSubId(null)
       showSuccessToast("Workspace stopped")
       qc.invalidateQueries({ queryKey: ["my-instances"] })
       qc.invalidateQueries({ queryKey: ["instance-detail"] })
@@ -282,6 +286,35 @@ function AssignmentDetail() {
       qc.invalidateQueries({ queryKey: ["assignment", assignmentId] })
     },
     onError: (e: Error) => showErrorToast(e.message),
+  })
+
+  // ── Preview evaluation (professor testing a draft) ────────
+  const previewEvalMutation = useMutation({
+    mutationFn: async () => {
+      if (!trackingInstanceId)
+        throw new Error("No preview workspace running")
+      const fd = new FormData()
+      fd.append("instance_id", trackingInstanceId)
+      return api(`/api/v1/assignments/${assignmentId}/preview-eval`, {
+        method: "POST",
+        body: fd,
+      })
+    },
+    onSuccess: (data: any) => setPreviewSubId(data.vm_submission_id),
+    onError: (e: Error) => showErrorToast(e.message),
+  })
+
+  const { data: previewResult } = useQuery({
+    queryKey: ["preview-eval", assignmentId, previewSubId],
+    queryFn: () =>
+      apiJson(
+        `/api/v1/assignments/${assignmentId}/preview-eval/${previewSubId}`,
+      ),
+    enabled: !!previewSubId,
+    refetchInterval: (query) => {
+      const d = query.state.data as any
+      return d?.status === "Completed" || d?.status === "Failed" ? false : 3000
+    },
   })
 
   const refreshMutation = useMutation({
@@ -536,6 +569,19 @@ function AssignmentDetail() {
                 {instanceReady && (
                   <>
                     <div className="flex items-center gap-3 flex-wrap">
+                      {assignment.evaluation_uploaded && (
+                        <LoadingButton
+                          onClick={() => previewEvalMutation.mutate()}
+                          loading={
+                            previewEvalMutation.isPending ||
+                            previewResult?.status === "Pending" ||
+                            previewResult?.status === "Running"
+                          }
+                        >
+                          <Send className="mr-2 h-4 w-4" />
+                          Test Evaluation
+                        </LoadingButton>
+                      )}
                       <Button
                         variant="outline"
                         onClick={() => window.open(instanceUrl, "_blank")}
@@ -553,6 +599,36 @@ function AssignmentDetail() {
                         Stop
                       </LoadingButton>
                     </div>
+
+                    {previewSubId && (
+                      <div className="rounded-lg border bg-muted/30 p-3">
+                        <div className="flex items-center gap-2 text-sm font-medium">
+                          Evaluation test
+                          {previewResult ? (
+                            <StatusBadge
+                              status={(previewResult.status || "").toLowerCase()}
+                            />
+                          ) : (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          )}
+                        </div>
+                        {previewResult?.report ? (
+                          <div className="mt-3">
+                            <ReportDetails
+                              report={previewResult.report}
+                              isProfessor={true}
+                            />
+                          </div>
+                        ) : (
+                          <p className="mt-2 text-xs text-muted-foreground">
+                            {previewResult?.status === "Failed"
+                              ? "Evaluation failed — check the pipeline/bundle."
+                              : "Running the evaluation pipeline on your preview workspace…"}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                     {instanceUrl && (
                       <div className="rounded-lg border overflow-hidden">
                         <iframe

@@ -430,6 +430,7 @@ def _snapshot_workspace(pod_name: str) -> bytes:
 def create_submission(
     assignment_id: str = Form(...),
     instance_id: str = Form(...),
+    preview: bool = Form(False),
 ):
     """
     Submit code from a running instance for evaluation.
@@ -441,6 +442,10 @@ def create_submission(
     4. Return the submission ID for tracking
 
     The user_id is inferred from the instance — no need to specify it.
+
+    When `preview` is True (a professor testing the pipeline from a draft's
+    preview workspace), the run is throwaway: the source is staged only so the
+    eval Job can read it, and the MinIO archive + MOSS snapshot are skipped.
     """
     # Validate evaluation exists
     eval_path = get_assignment_path(assignment_id)
@@ -464,7 +469,8 @@ def create_submission(
     source_tar = _snapshot_workspace(pod_name)
 
     # Generate submission ID
-    submission_id = f"sub-{sanitize_name(user_id)}-{uuid.uuid4().hex[:8]}"
+    prefix = "preview" if preview else "sub"
+    submission_id = f"{prefix}-{sanitize_name(user_id)}-{uuid.uuid4().hex[:8]}"
 
     # Persist the source tarball on the PVC: this is what the eval Job
     # reads (mounted at /source via subPath) and what MOSS analyses later.
@@ -473,43 +479,45 @@ def create_submission(
     sub_dir.mkdir(parents=True, exist_ok=True)
     (sub_dir / "source.tar.gz").write_bytes(source_tar)
 
-    # Archive the submission source to the MinIO submissions bucket — this is
-    # the durable per-submission store the professor review flow restores from.
-    # Non-fatal: a storage outage must not break grading (the PVC copy above
-    # still drives the eval Job, and the DB keeps the graded record).
-    if storage.is_configured():
+    # Preview runs are throwaway: skip the durable archive and MOSS snapshot.
+    if not preview:
+        # Archive the submission source to the MinIO submissions bucket — this is
+        # the durable per-submission store the professor review flow restores from.
+        # Non-fatal: a storage outage must not break grading (the PVC copy above
+        # still drives the eval Job, and the DB keeps the graded record).
+        if storage.is_configured():
+            try:
+                storage.upload_bytes(
+                    storage.submission_key(assignment_id, user_id, submission_id),
+                    source_tar,
+                )
+            except Exception as e:
+                logger.warning(f"Failed to archive submission {submission_id} to MinIO: {e}")
+
+        # Store the snapshot for later MOSS analysis (latest submission per user)
         try:
-            storage.upload_bytes(
-                storage.submission_key(assignment_id, user_id, submission_id),
-                source_tar,
-            )
+            from moss import sanitize_name as _san
+            safe_assignment = _san(assignment_id)
+            safe_user = _san(user_id)
+            dest = Path(EVALUATIONS_BASE) / "_snapshots" / safe_assignment / safe_user
+
+            if dest.exists():
+                shutil.rmtree(dest)
+            dest.mkdir(parents=True, exist_ok=True)
+
+            (dest / "source.tar.gz").write_bytes(source_tar)
+            meta = {
+                "submission_id": submission_id,
+                "assignment_id": assignment_id,
+                "user_id": user_id,
+                "stored_at": datetime.now(timezone.utc).isoformat(),
+                "size_bytes": len(source_tar),
+            }
+            (dest / "metadata.json").write_text(json.dumps(meta, indent=2))
+            logger.info(f"Stored MOSS snapshot for {submission_id}")
         except Exception as e:
-            logger.warning(f"Failed to archive submission {submission_id} to MinIO: {e}")
-
-    # Store the snapshot for later MOSS analysis (latest submission per user)
-    try:
-        from moss import sanitize_name as _san
-        safe_assignment = _san(assignment_id)
-        safe_user = _san(user_id)
-        dest = Path(EVALUATIONS_BASE) / "_snapshots" / safe_assignment / safe_user
-
-        if dest.exists():
-            shutil.rmtree(dest)
-        dest.mkdir(parents=True, exist_ok=True)
-
-        (dest / "source.tar.gz").write_bytes(source_tar)
-        meta = {
-            "submission_id": submission_id,
-            "assignment_id": assignment_id,
-            "user_id": user_id,
-            "stored_at": datetime.now(timezone.utc).isoformat(),
-            "size_bytes": len(source_tar),
-        }
-        (dest / "metadata.json").write_text(json.dumps(meta, indent=2))
-        logger.info(f"Stored MOSS snapshot for {submission_id}")
-    except Exception as e:
-        # Non-fatal — don't break the submission if snapshot storage fails
-        logger.warning(f"Failed to store MOSS snapshot: {e}")
+            # Non-fatal — don't break the submission if snapshot storage fails
+            logger.warning(f"Failed to store MOSS snapshot: {e}")
 
     try:
         job_name = _create_evaluation_job(

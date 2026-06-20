@@ -314,14 +314,21 @@ async def delete_evaluation(assignment_id: str) -> dict:
 #  Submissions  (sub-*)
 # ═══════════════════════════════════════════════════════════════
 
-async def create_submission(assignment_id: str, instance_id: str) -> dict:
-    """POST /submissions — Submit code from instance for evaluation."""
+async def create_submission(
+    assignment_id: str, instance_id: str, preview: bool = False
+) -> dict:
+    """POST /submissions — Submit code from instance for evaluation.
+
+    `preview=True` runs a throwaway evaluation (no MinIO archive / MOSS
+    snapshot) for a professor testing the pipeline from a draft.
+    """
     client = get_client()
     resp = await client.post(
         "/submissions",
         data={
             "assignment_id": assignment_id,
             "instance_id": instance_id,
+            "preview": "true" if preview else "false",
         },
     )
     return _check_response(resp)
