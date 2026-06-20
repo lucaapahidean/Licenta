@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Form, HTTPException
 from sqlmodel import col, func, select
 
 from app.api.deps import CurrentUser, ProfessorUser, SessionDep
@@ -355,6 +355,69 @@ async def close_assignment(
             )
 
     return a
+
+
+# ── Preview evaluation (professor testing a draft) ─────────────
+
+@router.post("/{assignment_id}/preview-eval")
+async def preview_eval(
+    *,
+    session: SessionDep,
+    current_user: ProfessorUser,
+    assignment_id: uuid.UUID,
+    instance_id: str = Form(...),
+) -> Any:
+    """Run the evaluation pipeline against the professor's preview workspace.
+
+    A throwaway test of the evaluation bundle (no submission record, no MinIO
+    archive, no MOSS snapshot) so the professor can verify the pipeline grades
+    a correct solution as expected before publishing.
+    """
+    a = session.get(Assignment, assignment_id)
+    if not a:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    _check_course_ownership(session, current_user, a.course_id)
+    if not a.evaluation_uploaded:
+        raise HTTPException(
+            status_code=400,
+            detail="No evaluation bundle configured for this assignment",
+        )
+    if not a.vm_assignment_id:
+        raise HTTPException(
+            status_code=400, detail="Assignment not linked to vscode-manager"
+        )
+
+    try:
+        result = await vscode_manager.create_submission(
+            assignment_id=a.vm_assignment_id,
+            instance_id=instance_id,
+            preview=True,
+        )
+    except VSCodeManagerError as e:
+        raise HTTPException(status_code=e.status_code, detail=f"vscode-manager: {e.detail}")
+
+    return {
+        "vm_submission_id": result["submission_id"],
+        "status": result.get("status", "Pending"),
+    }
+
+
+@router.get("/{assignment_id}/preview-eval/{vm_submission_id}")
+async def preview_eval_result(
+    session: SessionDep,
+    current_user: ProfessorUser,
+    assignment_id: uuid.UUID,
+    vm_submission_id: str,
+) -> Any:
+    """Fetch the result/report of a preview evaluation run."""
+    a = session.get(Assignment, assignment_id)
+    if not a:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    _check_course_ownership(session, current_user, a.course_id)
+    try:
+        return await vscode_manager.get_submission_result(vm_submission_id)
+    except VSCodeManagerError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
 
 
 # ── Delete assignment ─────────────────────────────────────────

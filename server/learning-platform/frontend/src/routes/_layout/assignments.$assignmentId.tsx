@@ -134,11 +134,14 @@ function AssignmentDetail() {
     enabled: isProfessor,
   })
 
+  // Professors may preview (try to solve) a draft assignment before publishing.
+  const canPreview = isProfessor && assignment?.status === "draft"
+
   const { data: instances } = useQuery({
     queryKey: ["my-instances", assignmentId],
     queryFn: () =>
       api(`/api/v1/workspaces/instances?assignment_id=${assignmentId}`),
-    enabled: isStudent,
+    enabled: isStudent || canPreview,
   })
 
   // Groups that have visibility for this assignment (professor view)
@@ -153,6 +156,8 @@ function AssignmentDetail() {
   const [launchedInstanceId, setLaunchedInstanceId] = useState<string | null>(
     null,
   )
+  // Preview-evaluation submission id (professor testing a draft pipeline).
+  const [previewSubId, setPreviewSubId] = useState<string | null>(null)
 
   const existingInstance = instances?.find?.(
     (i: any) => i.status === "Running" || i.status === "Unhealthy/Starting",
@@ -232,6 +237,7 @@ function AssignmentDetail() {
     },
     onSuccess: (data) => {
       setLaunchedInstanceId(data.instance_id)
+      setPreviewSubId(null)
       qc.invalidateQueries({ queryKey: ["my-instances"] })
     },
     onError: (e: Error) => showErrorToast(e.message),
@@ -262,6 +268,7 @@ function AssignmentDetail() {
     onSuccess: () => {
       setLaunchedInstanceId(null)
       setInstanceReady(false)
+      setPreviewSubId(null)
       showSuccessToast("Workspace stopped")
       qc.invalidateQueries({ queryKey: ["my-instances"] })
       qc.invalidateQueries({ queryKey: ["instance-detail"] })
@@ -279,6 +286,35 @@ function AssignmentDetail() {
       qc.invalidateQueries({ queryKey: ["assignment", assignmentId] })
     },
     onError: (e: Error) => showErrorToast(e.message),
+  })
+
+  // ── Preview evaluation (professor testing a draft) ────────
+  const previewEvalMutation = useMutation({
+    mutationFn: async () => {
+      if (!trackingInstanceId)
+        throw new Error("No preview workspace running")
+      const fd = new FormData()
+      fd.append("instance_id", trackingInstanceId)
+      return api(`/api/v1/assignments/${assignmentId}/preview-eval`, {
+        method: "POST",
+        body: fd,
+      })
+    },
+    onSuccess: (data: any) => setPreviewSubId(data.vm_submission_id),
+    onError: (e: Error) => showErrorToast(e.message),
+  })
+
+  const { data: previewResult } = useQuery({
+    queryKey: ["preview-eval", assignmentId, previewSubId],
+    queryFn: () =>
+      apiJson(
+        `/api/v1/assignments/${assignmentId}/preview-eval/${previewSubId}`,
+      ),
+    enabled: !!previewSubId,
+    refetchInterval: (query) => {
+      const d = query.state.data as any
+      return d?.status === "Completed" || d?.status === "Failed" ? false : 3000
+    },
   })
 
   const refreshMutation = useMutation({
@@ -482,6 +518,134 @@ function AssignmentDetail() {
           imageName={assignment.image_name}
           onFocusSubmission={(vmId) => setSubmissionIdFilter(vmId ?? "")}
         />
+      )}
+
+      {/* Professor: Preview workspace (draft assignments) */}
+      {canPreview && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-lg">Preview Workspace</CardTitle>
+            <CardDescription>
+              Try solving this assignment yourself before publishing it. This
+              launches the assignment's workspace image under the same internet
+              and shared-directory settings students will get.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            {!assignment.image_name ? (
+              <p className="text-sm text-destructive">
+                Set a workspace image in Assignment Settings to preview.
+              </p>
+            ) : (
+              <>
+                {instanceWaiting && (
+                  <div className="flex flex-col items-center justify-center gap-4 py-12 rounded-lg border border-dashed">
+                    <Loader2 className="h-8 w-8 animate-spin text-primary" />
+                    <p className="text-sm text-muted-foreground">
+                      Setting up your preview workspace…
+                    </p>
+                    <LoadingButton
+                      variant="destructive"
+                      size="sm"
+                      onClick={() => stopMutation.mutate()}
+                      loading={stopMutation.isPending}
+                    >
+                      <Square className="mr-2 h-3 w-3" />
+                      Cancel
+                    </LoadingButton>
+                  </div>
+                )}
+
+                {!hasInstance && (
+                  <LoadingButton
+                    onClick={() => launchMutation.mutate()}
+                    loading={launchMutation.isPending}
+                  >
+                    <Play className="mr-2 h-4 w-4" />
+                    Launch Preview
+                  </LoadingButton>
+                )}
+
+                {instanceReady && (
+                  <>
+                    <div className="flex items-center gap-3 flex-wrap">
+                      {assignment.evaluation_uploaded && (
+                        <LoadingButton
+                          onClick={() => previewEvalMutation.mutate()}
+                          loading={
+                            previewEvalMutation.isPending ||
+                            previewResult?.status === "Pending" ||
+                            previewResult?.status === "Running"
+                          }
+                        >
+                          <Send className="mr-2 h-4 w-4" />
+                          Test Evaluation
+                        </LoadingButton>
+                      )}
+                      <Button
+                        variant="outline"
+                        onClick={() => window.open(instanceUrl, "_blank")}
+                      >
+                        <ExternalLink className="mr-2 h-4 w-4" />
+                        Open in New Tab
+                      </Button>
+                      <LoadingButton
+                        variant="destructive"
+                        size="sm"
+                        onClick={() => stopMutation.mutate()}
+                        loading={stopMutation.isPending}
+                      >
+                        <Square className="mr-2 h-3 w-3" />
+                        Stop
+                      </LoadingButton>
+                    </div>
+
+                    {previewSubId && (
+                      <div className="rounded-lg border bg-muted/30 p-3">
+                        <div className="flex items-center gap-2 text-sm font-medium">
+                          Evaluation test
+                          {previewResult ? (
+                            <StatusBadge
+                              status={(previewResult.status || "").toLowerCase()}
+                            />
+                          ) : (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          )}
+                        </div>
+                        {previewResult?.report ? (
+                          <div className="mt-3">
+                            <ReportDetails
+                              report={previewResult.report}
+                              isProfessor={true}
+                            />
+                          </div>
+                        ) : (
+                          <p className="mt-2 text-xs text-muted-foreground">
+                            {previewResult?.status === "Failed"
+                              ? "Evaluation failed — check the pipeline/bundle."
+                              : "Running the evaluation pipeline on your preview workspace…"}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {instanceUrl && (
+                      <div className="rounded-lg border overflow-hidden">
+                        <iframe
+                          src={instanceUrl}
+                          className="w-full border-0"
+                          style={{ height: "70vh" }}
+                          allow="clipboard-read; clipboard-write"
+                          title="Preview Workspace"
+                        />
+                      </div>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+          </CardContent>
+        </Card>
       )}
 
       {/* Student: Workspace Area */}
@@ -1311,6 +1475,9 @@ function AssignmentSettingsCard({
   const [editInternetAllowed, setEditInternetAllowed] = useState(
     assignment.internet_allowed ?? true,
   )
+  const [editSharedDirAllowed, setEditSharedDirAllowed] = useState(
+    assignment.shared_dir_allowed ?? true,
+  )
 
   const [imageSearch, setImageSearch] = useState("")
   const [imageDropdownOpen, setImageDropdownOpen] = useState(false)
@@ -1357,6 +1524,7 @@ function AssignmentSettingsCard({
           image_name: editImage || undefined,
           deadline: editDeadline ? new Date(editDeadline).toISOString() : null,
           internet_allowed: editInternetAllowed,
+          shared_dir_allowed: editSharedDirAllowed,
         }),
       }).then(async (r) => {
         if (!r.ok) {
@@ -1390,6 +1558,7 @@ function AssignmentSettingsCard({
                     : "",
                 )
                 setEditInternetAllowed(assignment.internet_allowed ?? true)
+                setEditSharedDirAllowed(assignment.shared_dir_allowed ?? true)
                 setImageSearch("")
                 setEditOpen(true)
               }}
@@ -1445,6 +1614,23 @@ function AssignmentSettingsCard({
                   <span className="text-green-600">Allowed</span>
                 ) : (
                   <span className="text-amber-600">Blocked</span>
+                )}
+              </p>
+            </div>
+            <div>
+              <span className="text-sm text-muted-foreground inline-flex items-center gap-1.5">
+                Shared Directory
+                <InfoTooltip>
+                  Controls whether student workspaces for this assignment mount
+                  the per-user shared directory (scratch space shared across a
+                  student's pods and assignments).
+                </InfoTooltip>
+              </span>
+              <p className="text-sm font-medium mt-0.5">
+                {(assignment.shared_dir_allowed ?? true) ? (
+                  <span className="text-green-600">Enabled</span>
+                ) : (
+                  <span className="text-amber-600">Disabled</span>
                 )}
               </p>
             </div>
@@ -1599,6 +1785,29 @@ function AssignmentSettingsCard({
                     Disable to restrict workspaces to in-cluster resources
                     only. Takes effect for workspaces launched after the
                     change.
+                  </InfoTooltip>
+                </Label>
+              </div>
+            </div>
+            <div className="flex items-start gap-2">
+              <Checkbox
+                id="edit-shared-dir-allowed"
+                checked={editSharedDirAllowed}
+                onCheckedChange={(v) => setEditSharedDirAllowed(v === true)}
+                className="mt-0.5"
+              />
+              <div className="grid gap-1 leading-none">
+                <Label
+                  htmlFor="edit-shared-dir-allowed"
+                  className="flex items-center gap-1.5"
+                >
+                  Allow shared directory
+                  <InfoTooltip>
+                    When enabled, each student's workspace mounts their personal
+                    shared directory (scratch space shared across their pods and
+                    assignments). Disable for an isolated workspace with no
+                    shared storage. Takes effect for workspaces launched after
+                    the change.
                   </InfoTooltip>
                 </Label>
               </div>
