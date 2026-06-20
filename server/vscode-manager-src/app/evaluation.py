@@ -33,6 +33,8 @@ import shutil
 from pathlib import Path
 from datetime import datetime, timezone
 
+import storage
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["evaluation"])
@@ -470,6 +472,19 @@ def create_submission(
     sub_dir = _submission_dir(submission_id)
     sub_dir.mkdir(parents=True, exist_ok=True)
     (sub_dir / "source.tar.gz").write_bytes(source_tar)
+
+    # Archive the submission source to the MinIO submissions bucket — this is
+    # the durable per-submission store the professor review flow restores from.
+    # Non-fatal: a storage outage must not break grading (the PVC copy above
+    # still drives the eval Job, and the DB keeps the graded record).
+    if storage.is_configured():
+        try:
+            storage.upload_bytes(
+                storage.submission_key(assignment_id, user_id, submission_id),
+                source_tar,
+            )
+        except Exception as e:
+            logger.warning(f"Failed to archive submission {submission_id} to MinIO: {e}")
 
     # Store the snapshot for later MOSS analysis (latest submission per user)
     try:

@@ -464,6 +464,14 @@ function AssignmentDetail() {
         <MossSection assignmentId={assignmentId} />
       )}
 
+      {/* Professor: Submission Review (closed assignments) */}
+      {isProfessor && assignment.status === "closed" && (
+        <ReviewSection
+          assignmentId={assignmentId}
+          imageName={assignment.image_name}
+        />
+      )}
+
       {/* Student: Workspace Area */}
       {isStudent &&
         assignment.status === "published" &&
@@ -1708,6 +1716,297 @@ function EvalUploadCard({
               <XCircle className="h-4 w-4 shrink-0 mt-0.5" />
             )}
             <span>{uploadResult.message}</span>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+// ── Professor Submission Review (closed assignments) ──────────
+
+function ReviewSection({
+  assignmentId,
+  imageName,
+}: {
+  assignmentId: string
+  imageName: string | null
+}) {
+  const { showErrorToast, showSuccessToast } = useCustomToast()
+
+  const [selectedStudent, setSelectedStudent] = useState<any | null>(null)
+  const [review, setReview] = useState<{
+    instanceId: string
+    url: string
+  } | null>(null)
+  const [reviewReady, setReviewReady] = useState(false)
+
+  const { data: students, isLoading: loadingStudents } = useQuery({
+    queryKey: ["review-students", assignmentId],
+    queryFn: () =>
+      apiJson(`/api/v1/review/assignments/${assignmentId}/students`),
+  })
+
+  const { data: studentData, isLoading: loadingSubs } = useQuery({
+    queryKey: ["review-subs", assignmentId, selectedStudent?.student_id],
+    queryFn: () =>
+      apiJson(
+        `/api/v1/review/assignments/${assignmentId}/students/${selectedStudent.student_id}/submissions`,
+      ),
+    enabled: !!selectedStudent,
+  })
+
+  // Poll the review pod until it's running, then surface the iframe.
+  const { data: reviewDetail } = useQuery({
+    queryKey: ["review-instance", review?.instanceId],
+    queryFn: () => api(`/api/v1/workspaces/instances/${review!.instanceId}`),
+    enabled: !!review,
+    refetchInterval: (q) => {
+      const d = q.state.data as any
+      return d?.pod_status === "Running" ? false : 3000
+    },
+  })
+
+  useEffect(() => {
+    if (reviewDetail?.pod_status === "Running" && !reviewReady) {
+      const t = setTimeout(() => setReviewReady(true), 3000)
+      return () => clearTimeout(t)
+    }
+  }, [reviewDetail, reviewReady])
+
+  const launchMutation = useMutation({
+    mutationFn: async (submissionId: string) => {
+      const fd = new FormData()
+      fd.append("submission_id", submissionId)
+      return api(
+        `/api/v1/review/assignments/${assignmentId}/students/${selectedStudent.student_id}/launch`,
+        { method: "POST", body: fd },
+      )
+    },
+    onSuccess: (data: any) => {
+      setReviewReady(false)
+      setReview({ instanceId: data.instance_id, url: data.url })
+    },
+    onError: (e: Error) => showErrorToast(e.message),
+  })
+
+  const stopMutation = useMutation({
+    mutationFn: async () => {
+      if (!review) return
+      return api(`/api/v1/workspaces/instances/${review.instanceId}`, {
+        method: "DELETE",
+      })
+    },
+    onSuccess: () => {
+      setReview(null)
+      setReviewReady(false)
+      showSuccessToast("Review workspace stopped")
+    },
+    onError: (e: Error) => showErrorToast(e.message),
+  })
+
+  const pct = (p: number | null | undefined) =>
+    p == null ? "—" : `${Math.round(p)}%`
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-lg flex items-center gap-2">
+          <UsersRound className="h-5 w-5" />
+          Review Submissions
+        </CardTitle>
+        <CardDescription>
+          Browse the students this assignment was visible to, pick a submission,
+          and launch a throwaway pod restored from it to review the code
+          alongside the automatic grade.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <div className="grid gap-4 md:grid-cols-2">
+          {/* Students */}
+          <div className="rounded-lg border">
+            <div className="border-b px-3 py-2 text-sm font-medium">
+              Students
+            </div>
+            <div className="max-h-72 overflow-y-auto">
+              {loadingStudents ? (
+                <div className="p-3">
+                  <Skeleton className="h-20" />
+                </div>
+              ) : (students as any[])?.length ? (
+                (students as any[]).map((s) => (
+                  <button
+                    key={s.student_id}
+                    type="button"
+                    onClick={() => setSelectedStudent(s)}
+                    className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-accent ${
+                      selectedStudent?.student_id === s.student_id
+                        ? "bg-accent"
+                        : ""
+                    }`}
+                  >
+                    <span className="flex flex-col">
+                      <span className="font-medium">
+                        {s.student_name || s.student_email}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {s.student_email}
+                      </span>
+                    </span>
+                    <span className="text-xs text-muted-foreground whitespace-nowrap">
+                      {s.submission_count} sub
+                      {s.submission_count === 1 ? "" : "s"}
+                      {s.best_percentage != null &&
+                        ` · best ${pct(s.best_percentage)}`}
+                    </span>
+                  </button>
+                ))
+              ) : (
+                <p className="p-3 text-sm text-muted-foreground">
+                  No students have this assignment visible.
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Submissions of the selected student */}
+          <div className="rounded-lg border">
+            <div className="border-b px-3 py-2 text-sm font-medium">
+              {selectedStudent
+                ? `Submissions — ${
+                    selectedStudent.student_name ||
+                    selectedStudent.student_email
+                  }`
+                : "Submissions"}
+            </div>
+            <div className="max-h-72 overflow-y-auto">
+              {!selectedStudent ? (
+                <p className="p-3 text-sm text-muted-foreground">
+                  Select a student to see their submission history.
+                </p>
+              ) : loadingSubs ? (
+                <div className="p-3">
+                  <Skeleton className="h-20" />
+                </div>
+              ) : (
+                <>
+                  {(studentData?.submissions as any[])?.length ? (
+                    (studentData.submissions as any[]).map((sub) => (
+                      <div
+                        key={sub.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 text-sm border-b last:border-b-0"
+                      >
+                        <span className="flex flex-col">
+                          <span className="font-mono text-xs">
+                            {sub.vm_submission_id}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {new Date(sub.submitted_at).toLocaleString()}
+                            {sub.is_late && " · late"}
+                          </span>
+                        </span>
+                        <span className="flex items-center gap-2 whitespace-nowrap">
+                          <span className="text-xs">
+                            {sub.status === "completed" &&
+                            sub.earned_points != null
+                              ? `${sub.earned_points}/${sub.total_points}`
+                              : sub.status}
+                          </span>
+                          <LoadingButton
+                            size="sm"
+                            variant="outline"
+                            loading={launchMutation.isPending}
+                            disabled={!imageName}
+                            onClick={() => launchMutation.mutate(sub.id)}
+                          >
+                            <Play className="mr-1 h-3 w-3" />
+                            Review
+                          </LoadingButton>
+                        </span>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="p-3 text-sm text-muted-foreground">
+                      No submissions from this student.
+                    </p>
+                  )}
+                  {studentData?.onclose && (
+                    <div className="flex items-center justify-between gap-2 px-3 py-2 text-sm border-t bg-muted/30">
+                      <span className="flex flex-col">
+                        <span className="text-xs font-medium">
+                          Workspace at close
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          Captured when the assignment closed (ungraded)
+                        </span>
+                      </span>
+                      <LoadingButton
+                        size="sm"
+                        variant="outline"
+                        loading={launchMutation.isPending}
+                        disabled={!imageName}
+                        onClick={() => launchMutation.mutate("onclose")}
+                      >
+                        <Play className="mr-1 h-3 w-3" />
+                        Review
+                      </LoadingButton>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {!imageName && (
+          <p className="text-xs text-destructive">
+            No workspace image configured — review pods cannot be launched.
+          </p>
+        )}
+
+        {/* Active review pod */}
+        {review && (
+          <div className="flex flex-col gap-3 rounded-lg border p-3">
+            <div className="flex items-center gap-3 flex-wrap">
+              <span className="text-sm font-medium">
+                {reviewReady
+                  ? "Review workspace ready"
+                  : "Review workspace starting…"}
+              </span>
+              {!reviewReady && (
+                <Loader2 className="h-4 w-4 animate-spin text-primary" />
+              )}
+              {reviewReady && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => window.open(review.url, "_blank")}
+                >
+                  <ExternalLink className="mr-2 h-4 w-4" />
+                  Open in New Tab
+                </Button>
+              )}
+              <LoadingButton
+                variant="destructive"
+                size="sm"
+                onClick={() => stopMutation.mutate()}
+                loading={stopMutation.isPending}
+              >
+                <Square className="mr-2 h-3 w-3" />
+                Stop
+              </LoadingButton>
+            </div>
+            {reviewReady && (
+              <div className="rounded-lg border overflow-hidden">
+                <iframe
+                  src={review.url}
+                  className="w-full border-0"
+                  style={{ height: "70vh" }}
+                  allow="clipboard-read; clipboard-write"
+                  title="Review Workspace"
+                />
+              </div>
+            )}
           </div>
         )}
       </CardContent>

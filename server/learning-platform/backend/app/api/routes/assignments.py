@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -6,6 +7,8 @@ from fastapi import APIRouter, HTTPException
 from sqlmodel import col, func, select
 
 from app.api.deps import CurrentUser, ProfessorUser, SessionDep
+from app.services import vscode_manager
+from app.services.vscode_manager import VSCodeManagerError
 from app.models import (
     Assignment,
     AssignmentCreate,
@@ -25,6 +28,8 @@ from app.models import (
     StudentGroupMembership,
     UserRole,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/assignments", tags=["assignments"])
 
@@ -318,7 +323,7 @@ def publish_assignment(
 # ── Close assignment ──────────────────────────────────────────
 
 @router.post("/{assignment_id}/close", response_model=AssignmentPublic)
-def close_assignment(
+async def close_assignment(
     session: SessionDep,
     current_user: ProfessorUser,
     assignment_id: uuid.UUID,
@@ -336,6 +341,19 @@ def close_assignment(
     session.add(a)
     session.commit()
     session.refresh(a)
+
+    # Tear down any live student workspaces for this assignment: vscode-manager
+    # captures each pod's current /workspace to MinIO (so in-progress work is
+    # reviewable) and then deletes the Deployment/Service/Ingress, so saved
+    # workspace links stop working and students can no longer connect or write.
+    if a.vm_assignment_id:
+        try:
+            await vscode_manager.close_teardown(a.vm_assignment_id)
+        except VSCodeManagerError as e:
+            logger.warning(
+                f"Workspace teardown for assignment {a.id} failed: {e.detail}"
+            )
+
     return a
 
 
