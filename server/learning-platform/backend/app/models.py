@@ -297,6 +297,11 @@ class AssignmentBase(SQLModel):
     title: str = Field(max_length=255)
     description: str | None = Field(default=None, sa_column=Column(Text))
     max_points: int = Field(default=100, ge=0)
+    # When False, student workspace pods launched for this assignment have
+    # their internet (external) egress blocked — they can only reach
+    # in-cluster services. Defaults to True (unrestricted), matching the
+    # platform's previous behaviour.
+    internet_allowed: bool = Field(default=True)
 
 
 class AssignmentCreate(AssignmentBase):
@@ -311,6 +316,7 @@ class AssignmentUpdate(SQLModel):
     deadline: datetime | None = None
     max_points: int | None = Field(default=None, ge=0)
     image_name: str | None = None
+    internet_allowed: bool | None = None
 
 
 class Assignment(AssignmentBase, table=True):

@@ -1,0 +1,8 @@
+# Minimal image used as a NET_ADMIN init container that installs iptables
+# egress rules in a student workspace pod's network namespace, blocking
+# internet access while keeping in-cluster traffic (DNS, services) reachable.
+FROM alpine:3.20
+
+RUN apk add --no-cache iptables ip6tables
+
+CMD ["/bin/sh"]

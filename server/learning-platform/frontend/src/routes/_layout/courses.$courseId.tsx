@@ -80,6 +80,7 @@ function CourseDetail() {
   const [imageDropdownOpen, setImageDropdownOpen] = useState(false)
   const comboboxRef = useRef<HTMLDivElement>(null)
   const [newDeadline, setNewDeadline] = useState("")
+  const [newInternetAllowed, setNewInternetAllowed] = useState(true)
 
   const { data: availableImages } = useQuery({
     queryKey: ["workspace-images"],
@@ -114,6 +115,7 @@ function CourseDetail() {
           description: newDesc || undefined,
           course_id: courseId,
           image_name: newImage || undefined,
+          internet_allowed: newInternetAllowed,
           deadline: newDeadline
             ? new Date(newDeadline).toISOString()
             : undefined,
@@ -128,6 +130,7 @@ function CourseDetail() {
       setImageSearch("")
       setImageDropdownOpen(false)
       setNewDeadline("")
+      setNewInternetAllowed(true)
       queryClient.invalidateQueries({
         queryKey: ["assignments", "course", courseId],
       })
@@ -296,6 +299,30 @@ function CourseDetail() {
                       value={newDeadline}
                       onChange={(e) => setNewDeadline(e.target.value)}
                     />
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <Checkbox
+                      id="new-internet-allowed"
+                      checked={newInternetAllowed}
+                      onCheckedChange={(v) =>
+                        setNewInternetAllowed(v === true)
+                      }
+                      className="mt-0.5"
+                    />
+                    <div className="grid gap-1 leading-none">
+                      <Label
+                        htmlFor="new-internet-allowed"
+                        className="flex items-center gap-1.5"
+                      >
+                        Allow internet access
+                        <InfoTooltip>
+                          When enabled, student workspaces for this assignment
+                          can reach the internet (install packages, extensions,
+                          etc.). Disable to restrict workspaces to in-cluster
+                          resources only.
+                        </InfoTooltip>
+                      </Label>
+                    </div>
                   </div>
                 </div>
                 <DialogFooter>

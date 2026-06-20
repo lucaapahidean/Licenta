@@ -42,6 +42,58 @@ client.Configuration.set_default(configuration)
 
 api_client = client.ApiClient(configuration=configuration)
 
+def build_firewall_init_container() -> "client.V1Container":
+    """Init container that blocks the pod's internet (external) egress.
+
+    Runs before the main container in the SHARED pod network namespace, so the
+    iptables rules it installs persist for the lifetime of the pod. The main
+    container is NOT granted NET_ADMIN, so the student (who runs as root inside
+    the workspace) cannot flush or modify these rules.
+
+    Allowed egress: loopback, established/related return traffic, the cluster
+    pod CIDR and service CIDR (which covers in-cluster DNS via CoreDNS).
+    Everything else — i.e. the internet — is rejected.
+    """
+    firewall_script = """set -e
+echo "Applying egress firewall (deny internet)"
+echo "  allow: loopback, established, ${POD_CIDR}, ${SERVICE_CIDR}"
+
+iptables -F OUTPUT
+iptables -A OUTPUT -o lo -j ACCEPT
+iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+iptables -A OUTPUT -d "${POD_CIDR}" -j ACCEPT
+iptables -A OUTPUT -d "${SERVICE_CIDR}" -j ACCEPT
+iptables -A OUTPUT -j REJECT --reject-with icmp-port-unreachable
+
+# Cluster is IPv4-only; drop all IPv6 egress (best-effort).
+ip6tables -F OUTPUT 2>/dev/null || true
+ip6tables -A OUTPUT -o lo -j ACCEPT 2>/dev/null || true
+ip6tables -P OUTPUT DROP 2>/dev/null || true
+
+echo "Egress firewall applied:"
+iptables -L OUTPUT -n
+"""
+    return client.V1Container(
+        name="netfilter-init",
+        image=FIREWALL_IMAGE,
+        image_pull_policy="IfNotPresent",
+        command=["/bin/sh", "-c", firewall_script],
+        env=[
+            client.V1EnvVar(name="POD_CIDR", value=POD_CIDR),
+            client.V1EnvVar(name="SERVICE_CIDR", value=SERVICE_CIDR),
+        ],
+        security_context=client.V1SecurityContext(
+            # NET_ADMIN is sufficient to manage iptables; no full privilege.
+            capabilities=client.V1Capabilities(add=["NET_ADMIN"]),
+            run_as_user=0,
+        ),
+        resources=client.V1ResourceRequirements(
+            limits={"cpu": "200m", "memory": "64Mi"},
+            requests={"cpu": "50m", "memory": "32Mi"},
+        ),
+    )
+
+
 # Some kubernetes-client versions (notably 36.x) generate APIs that drop the
 # bearer token from auth_settings(), leaving requests unauthenticated. Pin
 # Authorization on the ApiClient directly so every call carries the token
@@ -65,6 +117,14 @@ BASE_DOMAIN = os.environ.get("BASE_DOMAIN", "vscode.k8s.local")
 INTERNAL_REGISTRY = "docker-registry.registry.svc.cluster.local:5000"
 EXTERNAL_REGISTRY = "registry.k8s.local"
 TLS_SECRET_NAME = "vscode-server-tls"
+
+# Cluster CIDRs the firewall init container must keep reachable when a pod's
+# internet access is denied. Defaults match the kubeadm/Flannel setup
+# (pod CIDR 10.244.0.0/16, service CIDR 10.96.0.0/12).
+POD_CIDR = os.environ.get("POD_CIDR", "10.244.0.0/16")
+SERVICE_CIDR = os.environ.get("SERVICE_CIDR", "10.96.0.0/12")
+# Tiny alpine+iptables image used to apply egress rules in the pod netns.
+FIREWALL_IMAGE = f"{EXTERNAL_REGISTRY}/pod-firewall:latest"
 
 # Models
 class VSCodeServerResponse(BaseModel):
@@ -353,6 +413,7 @@ async def create_instance(
     image_name: str = Form(...),
     storage_size: str = Form("2Gi"),
     assignment_id: Optional[str] = Form(None),
+    internet_allowed: bool = Form(True),
 ):
     """Create a VS Code Server instance"""
     instance_id = f"{user_id}-{uuid.uuid4().hex[:6]}"
@@ -492,11 +553,17 @@ exec "$CODE_BIN" serve-web \\
         ),
     ]
 
-    # Build init containers list — if assignment_id is provided, add an init
-    # container that mounts the evaluations PVC, copies the snapshot to the
-    # emptyDir, then exits.  The PVC is only held for the few seconds the
-    # init container runs.
+    # Build init containers list. When internet access is denied for this
+    # assignment, the firewall init container runs first to install egress
+    # rules in the shared pod network namespace (CNI-independent — works with
+    # Flannel, which does not enforce NetworkPolicy).
     init_containers = []
+    if not internet_allowed:
+        init_containers.append(build_firewall_init_container())
+
+    # If assignment_id is provided, add an init container that mounts the
+    # evaluations PVC, copies the snapshot to the emptyDir, then exits.  The
+    # PVC is only held for the few seconds the init container runs.
     if assignment_id:
         safe_user = sanitize_name(user_id)
         safe_assign = sanitize_name(assignment_id)
@@ -879,7 +946,7 @@ import urllib.request
 import urllib.error
 
 # Platform-internal images — hidden from ws-list, protected from ws-delete
-INTERNAL_IMAGES = {"vscode-manager", "devcontainer-builder", "alpine", "platform-backend", "platform-frontend", "moss-runner"}
+INTERNAL_IMAGES = {"vscode-manager", "devcontainer-builder", "alpine", "platform-backend", "platform-frontend", "moss-runner", "pod-firewall"}
 
 def _registry_get(path: str):
     """Make a GET request to the internal Docker registry API."""

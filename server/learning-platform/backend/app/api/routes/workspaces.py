@@ -99,6 +99,7 @@ async def create_instance(
     # Resolve platform assignment UUID → vm_assignment_id (the slug
     # that vscode-manager uses to key snapshots on its PVC)
     vm_assignment_id = None
+    internet_allowed = True
     if assignment_id:
         from app.models import Assignment
         import uuid as _uuid
@@ -106,6 +107,7 @@ async def create_instance(
             assignment = session.get(Assignment, _uuid.UUID(assignment_id))
             if assignment:
                 vm_assignment_id = assignment.vm_assignment_id
+                internet_allowed = assignment.internet_allowed
         except (ValueError, AttributeError):
             pass  # invalid UUID or no vm_assignment_id — skip restore
 
@@ -115,6 +117,7 @@ async def create_instance(
             image_name=image_name,
             storage_size=storage_size,
             assignment_id=vm_assignment_id,
+            internet_allowed=internet_allowed,
         )
     except VSCodeManagerError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)
