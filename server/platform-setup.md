@@ -177,6 +177,64 @@ kubectl get pods -l component=backend
 kubectl logs <pod-name> -c migrate
 ```
 
+### Image build fails on a build-time dependency (corrupted uv cache)
+
+The backend Dockerfile uses a persistent `buildah` cache mount for uv
+(`--mount=type=cache,target=/root/.cache/uv`). If that cache becomes
+corrupted, the editable build of the `app` package (STEP 12,
+`uv sync --frozen --package app`) fails with a build-isolation error where a
+dependency is present but **missing part of itself**, e.g.:
+
+```
+ModuleNotFoundError: No module named 'packaging.version'
+# or
+AttributeError: module 'tomli' has no attribute 'loads'
+```
+
+These are not bad releases — the cached wheels are damaged. Clear the cache
+and rebuild without the layer cache:
+
+```bash
+buildah prune -a -f
+buildah bud --no-cache -f backend/Dockerfile -t platform-backend:latest .
+```
+
+> **Important:** a failed `buildah bud` leaves the previously built image
+> still tagged `platform-backend:latest`. If you then run `buildah push`
+> and `kubectl rollout restart`, you will silently redeploy the **old**
+> image. Always confirm the build reached `COMMIT` / `Successfully tagged`
+> before pushing, and verify the migration actually ran (see below).
+
+### Verify a migration was applied
+
+A successful backend rollout should show the new revision being applied:
+
+```bash
+kubectl logs deploy/platform-backend -c migrate | grep -i upgrade
+# e.g.: Running upgrade c4d5e6f7a8b9 -> d5e6f7a8b9c0
+```
+
+If `grep` prints nothing, `alembic upgrade head` found the DB already at
+head — which usually means the pod came up on a **stale image** (the build
+or push didn't actually update `platform-backend:latest`). Rebuild/push and
+roll again.
+
+### `generate-client.sh` fails with `openapi-ts: command not found`
+
+The client generator runs from the frontend workspace's `node_modules`,
+which may not be installed on the build host. Install workspace deps first:
+
+```bash
+bun install                          # from the repo root; uses bun.lock
+bash scripts/generate-client.sh
+```
+
+Regenerating is only needed when backend routes or models change. The
+committed `frontend/src/client/*` is the source of truth for the frontend
+build, so if it already reflects your change you can skip generation
+entirely and just rebuild the frontend image. (The script also leaves an
+`openapi.json` artifact in `frontend/` — it's safe to delete.)
+
 ### Restart everything
 
 ```bash
