@@ -164,7 +164,39 @@ async def list_student_submissions(
     return {"submissions": submissions, "onclose": onclose}
 
 
-# ── Launch a review pod ────────────────────────────────────────
+# ── The professor's current review pod for an assignment ───────
+
+@router.get("/assignments/{assignment_id}/pod")
+async def get_review_pod(
+    session: SessionDep,
+    current_user: ProfessorUser,
+    assignment_id: uuid.UUID,
+) -> Any:
+    """Return the professor's existing review pod for this assignment (if any),
+    so the handle survives page reloads. `mounted` is the platform submission id
+    (or "onclose") currently shown in the pod."""
+    a = _owned_assignment(session, current_user, assignment_id)
+    if not a.vm_assignment_id:
+        return None
+    try:
+        pods = await vscode_manager.list_review_instances(
+            reviewer_id=_user_slug(current_user.email),
+            assignment_id=a.vm_assignment_id,
+        )
+    except VSCodeManagerError:
+        return None
+    if not pods:
+        return None
+    pod = pods[0]
+    return {
+        "instance_id": pod.get("instance_id"),
+        "url": pod.get("url"),
+        "pod_status": pod.get("pod_status"),
+        "mounted": pod.get("mounted"),
+    }
+
+
+# ── Launch / switch the review pod ─────────────────────────────
 
 @router.post("/assignments/{assignment_id}/students/{student_id}/launch")
 async def launch_review_pod(
@@ -175,10 +207,15 @@ async def launch_review_pod(
     student_id: uuid.UUID,
     submission_id: str = Form(...),
 ) -> Any:
-    """Launch a review pod restored from a stored submission.
+    """Show a stored submission in the professor's review pod.
 
     `submission_id` is a Submission UUID, or the literal "onclose" for the
     on-close workspace capture. Only allowed once the assignment is closed.
+
+    Reuses a single review pod per professor+assignment: if one already exists
+    it is swapped in place to the requested submission; otherwise a new one is
+    created. The platform submission id is tracked as `mounted` so the UI can
+    highlight what's currently under review.
     """
     a = _owned_assignment(session, current_user, assignment_id)
 
@@ -214,13 +251,32 @@ async def launch_review_pod(
             )
         vm_submission_id = sub.vm_submission_id
 
+    reviewer_slug = _user_slug(current_user.email)
+    student_slug = _user_slug(student.email)
+
     try:
-        return await vscode_manager.create_review_instance(
-            reviewer_id=_user_slug(current_user.email),
-            student_id=_user_slug(student.email),
-            assignment_id=a.vm_assignment_id,
-            image_name=a.image_name,
-            submission_id=vm_submission_id,
+        existing = await vscode_manager.list_review_instances(
+            reviewer_id=reviewer_slug, assignment_id=a.vm_assignment_id
         )
+        if existing:
+            result = await vscode_manager.swap_review_instance(
+                instance_id=existing[0]["instance_id"],
+                assignment_id=a.vm_assignment_id,
+                student_id=student_slug,
+                submission_id=vm_submission_id,
+                mounted_ref=submission_id,
+            )
+        else:
+            result = await vscode_manager.create_review_instance(
+                reviewer_id=reviewer_slug,
+                student_id=student_slug,
+                assignment_id=a.vm_assignment_id,
+                image_name=a.image_name,
+                submission_id=vm_submission_id,
+                mounted_ref=submission_id,
+            )
     except VSCodeManagerError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)
+
+    result["mounted"] = submission_id
+    return result

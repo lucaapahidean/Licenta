@@ -213,6 +213,7 @@ async def create_review_instance(
     assignment_id: str,
     image_name: str,
     submission_id: str,
+    mounted_ref: str = "",
     storage_size: str = "2Gi",
 ) -> dict:
     """POST /review-instances — launch a professor review pod from a stored
@@ -226,7 +227,44 @@ async def create_review_instance(
             "assignment_id": assignment_id,
             "image_name": image_name,
             "submission_id": submission_id,
+            "mounted_ref": mounted_ref,
             "storage_size": storage_size,
+        },
+    )
+    return _check_response(resp)
+
+
+async def list_review_instances(
+    reviewer_id: str | None = None,
+    assignment_id: str | None = None,
+) -> list[dict]:
+    """GET /review-instances — list review pods filtered by reviewer/assignment."""
+    client = get_client()
+    params: dict[str, str] = {}
+    if reviewer_id:
+        params["reviewer_id"] = reviewer_id
+    if assignment_id:
+        params["assignment_id"] = assignment_id
+    resp = await client.get("/review-instances", params=params)
+    return _check_response(resp)
+
+
+async def swap_review_instance(
+    instance_id: str,
+    assignment_id: str,
+    student_id: str,
+    submission_id: str,
+    mounted_ref: str = "",
+) -> dict:
+    """POST /review-instances/{id}/swap — swap the submission shown in place."""
+    client = get_client()
+    resp = await client.post(
+        f"/review-instances/{instance_id}/swap",
+        data={
+            "assignment_id": assignment_id,
+            "student_id": student_id,
+            "submission_id": submission_id,
+            "mounted_ref": mounted_ref,
         },
     )
     return _check_response(resp)
