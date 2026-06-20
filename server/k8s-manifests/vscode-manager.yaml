@@ -10,6 +10,11 @@ data:
   # Must match the kubeadm/Flannel cluster (see setup.md).
   POD_CIDR: "10.244.0.0/16"
   SERVICE_CIDR: "10.96.0.0/12"
+  # MinIO submissions archive (see submissions-storage-setup.md). Credentials
+  # come from the minio-submissions-creds Secret, wired below.
+  MINIO_ENDPOINT: "minio.minio.svc:9000"
+  MINIO_SUBMISSIONS_BUCKET: "submissions"
+  MINIO_SECURE: "false"
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -72,6 +77,21 @@ spec:
         envFrom:
         - configMapRef:
             name: vscode-manager-config
+        env:
+        # Optional so the manager still starts before the submissions Secret
+        # exists; when absent, the MinIO archive is simply disabled.
+        - name: MINIO_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: minio-submissions-creds
+              key: ACCESS
+              optional: true
+        - name: MINIO_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: minio-submissions-creds
+              key: SECRET
+              optional: true
         volumeMounts:
         - name: evaluations
           mountPath: /data/evaluations

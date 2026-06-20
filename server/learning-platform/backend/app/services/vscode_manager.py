@@ -190,6 +190,87 @@ async def delete_shared_storage(user_id: str) -> dict:
 
 
 # ═══════════════════════════════════════════════════════════════
+#  Assignment close teardown & professor review pods
+# ═══════════════════════════════════════════════════════════════
+
+async def close_teardown(assignment_id: str) -> dict:
+    """POST /assignments/{id}/close-teardown — capture + delete student pods."""
+    client = get_client()
+    resp = await client.post(f"/assignments/{assignment_id}/close-teardown")
+    return _check_response(resp)
+
+
+async def get_capture_status(assignment_id: str, student_id: str) -> dict:
+    """GET /captures/{assignment_id}/{student_id} — on-close capture exists?"""
+    client = get_client()
+    resp = await client.get(f"/captures/{assignment_id}/{student_id}")
+    return _check_response(resp)
+
+
+async def create_review_instance(
+    reviewer_id: str,
+    student_id: str,
+    assignment_id: str,
+    image_name: str,
+    submission_id: str,
+    mounted_ref: str = "",
+    storage_size: str = "2Gi",
+) -> dict:
+    """POST /review-instances — launch a professor review pod from a stored
+    submission (submission_id is the vm submission id, or "onclose")."""
+    client = get_client()
+    resp = await client.post(
+        "/review-instances",
+        data={
+            "reviewer_id": reviewer_id,
+            "student_id": student_id,
+            "assignment_id": assignment_id,
+            "image_name": image_name,
+            "submission_id": submission_id,
+            "mounted_ref": mounted_ref,
+            "storage_size": storage_size,
+        },
+    )
+    return _check_response(resp)
+
+
+async def list_review_instances(
+    reviewer_id: str | None = None,
+    assignment_id: str | None = None,
+) -> list[dict]:
+    """GET /review-instances — list review pods filtered by reviewer/assignment."""
+    client = get_client()
+    params: dict[str, str] = {}
+    if reviewer_id:
+        params["reviewer_id"] = reviewer_id
+    if assignment_id:
+        params["assignment_id"] = assignment_id
+    resp = await client.get("/review-instances", params=params)
+    return _check_response(resp)
+
+
+async def swap_review_instance(
+    instance_id: str,
+    assignment_id: str,
+    student_id: str,
+    submission_id: str,
+    mounted_ref: str = "",
+) -> dict:
+    """POST /review-instances/{id}/swap — swap the submission shown in place."""
+    client = get_client()
+    resp = await client.post(
+        f"/review-instances/{instance_id}/swap",
+        data={
+            "assignment_id": assignment_id,
+            "student_id": student_id,
+            "submission_id": submission_id,
+            "mounted_ref": mounted_ref,
+        },
+    )
+    return _check_response(resp)
+
+
+# ═══════════════════════════════════════════════════════════════
 #  Evaluations  (eval-*)
 # ═══════════════════════════════════════════════════════════════
 

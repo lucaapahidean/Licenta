@@ -101,11 +101,21 @@ async def create_instance(
     vm_assignment_id = None
     internet_allowed = True
     if assignment_id:
-        from app.models import Assignment
+        from app.models import Assignment, AssignmentStatus
         import uuid as _uuid
         try:
             assignment = session.get(Assignment, _uuid.UUID(assignment_id))
             if assignment:
+                # Students may only launch a workspace while the assignment is
+                # open. Once closed, pods are torn down and must stay gone.
+                if (
+                    current_user.role == UserRole.STUDENT
+                    and assignment.status != AssignmentStatus.PUBLISHED
+                ):
+                    raise HTTPException(
+                        status_code=403,
+                        detail="This assignment is not open for workspaces.",
+                    )
                 vm_assignment_id = assignment.vm_assignment_id
                 internet_allowed = assignment.internet_allowed
         except (ValueError, AttributeError):

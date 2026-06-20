@@ -112,6 +112,9 @@ function AssignmentDetail() {
   // Professor submissions filter state
   const [studentFilter, setStudentFilter] = useState("")
   const [debouncedFilter, setDebouncedFilter] = useState("")
+  // Filter the All Submissions table to a specific submission (vm id). Set when
+  // the professor opens a submission for review.
+  const [submissionIdFilter, setSubmissionIdFilter] = useState("")
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedFilter(studentFilter), 300)
@@ -344,9 +347,17 @@ function AssignmentDetail() {
     : null
 
   // Choose which submissions list to render
-  const displaySubmissions = isProfessor ? profSubmissions : submissions?.data
+  const rawSubmissions = isProfessor ? profSubmissions : submissions?.data
+  const displaySubmissions =
+    isProfessor && submissionIdFilter
+      ? (rawSubmissions ?? []).filter((s: any) =>
+          (s.vm_submission_id || "")
+            .toLowerCase()
+            .includes(submissionIdFilter.toLowerCase()),
+        )
+      : rawSubmissions
   const displayCount = isProfessor
-    ? (profSubmissions?.length ?? 0)
+    ? (displaySubmissions?.length ?? 0)
     : (submissions?.count ?? 0)
 
   // ── Render ────────────────────────────────────────────────
@@ -464,6 +475,15 @@ function AssignmentDetail() {
         <MossSection assignmentId={assignmentId} />
       )}
 
+      {/* Professor: Submission Review (closed assignments) */}
+      {isProfessor && assignment.status === "closed" && (
+        <ReviewSection
+          assignmentId={assignmentId}
+          imageName={assignment.image_name}
+          onFocusSubmission={(vmId) => setSubmissionIdFilter(vmId ?? "")}
+        />
+      )}
+
       {/* Student: Workspace Area */}
       {isStudent &&
         assignment.status === "published" &&
@@ -572,14 +592,34 @@ function AssignmentDetail() {
                 <CardDescription>{displayCount} submission(s)</CardDescription>
               </div>
               {isProfessor && (
-                <div className="relative w-64">
-                  <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    placeholder="Filter by student name..."
-                    value={studentFilter}
-                    onChange={(e) => setStudentFilter(e.target.value)}
-                    className="pl-8"
-                  />
+                <div className="flex items-center gap-2">
+                  <div className="relative w-56">
+                    <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                    <Input
+                      placeholder="Filter by student name..."
+                      value={studentFilter}
+                      onChange={(e) => setStudentFilter(e.target.value)}
+                      className="pl-8"
+                    />
+                  </div>
+                  <div className="relative w-56">
+                    <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                    <Input
+                      placeholder="Filter by submission ID..."
+                      value={submissionIdFilter}
+                      onChange={(e) => setSubmissionIdFilter(e.target.value)}
+                      className="pl-8 pr-8"
+                    />
+                    {submissionIdFilter && (
+                      <button
+                        type="button"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground text-sm"
+                        onClick={() => setSubmissionIdFilter("")}
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1708,6 +1748,378 @@ function EvalUploadCard({
               <XCircle className="h-4 w-4 shrink-0 mt-0.5" />
             )}
             <span>{uploadResult.message}</span>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+// ── Professor Submission Review (closed assignments) ──────────
+
+function ReviewSection({
+  assignmentId,
+  imageName,
+  onFocusSubmission,
+}: {
+  assignmentId: string
+  imageName: string | null
+  onFocusSubmission: (vmSubmissionId: string | null) => void
+}) {
+  const { showErrorToast, showSuccessToast } = useCustomToast()
+
+  const [selectedStudent, setSelectedStudent] = useState<any | null>(null)
+  const [review, setReview] = useState<{
+    instanceId: string
+    url: string
+  } | null>(null)
+  // Platform submission id (or "onclose") currently shown in the pod.
+  const [mounted, setMounted] = useState<string | null>(null)
+  const [phase, setPhase] = useState<"idle" | "switching" | "ready">("idle")
+  const [iframeKey, setIframeKey] = useState(0)
+
+  // expectRestart: a create/swap is in flight, so wait to observe the pod go
+  // down and come back up before showing it (avoids flashing stale contents).
+  const expectRestartRef = useRef(false)
+  const sawDownRef = useRef(false)
+  const restoredRef = useRef(false)
+
+  const { data: students, isLoading: loadingStudents } = useQuery({
+    queryKey: ["review-students", assignmentId],
+    queryFn: () =>
+      apiJson(`/api/v1/review/assignments/${assignmentId}/students`),
+  })
+
+  const { data: studentData, isLoading: loadingSubs } = useQuery({
+    queryKey: ["review-subs", assignmentId, selectedStudent?.student_id],
+    queryFn: () =>
+      apiJson(
+        `/api/v1/review/assignments/${assignmentId}/students/${selectedStudent.student_id}/submissions`,
+      ),
+    enabled: !!selectedStudent,
+  })
+
+  // Recover an existing review pod on mount/reload so the handle survives.
+  const { data: existingPod } = useQuery({
+    queryKey: ["review-pod", assignmentId],
+    queryFn: () => apiJson(`/api/v1/review/assignments/${assignmentId}/pod`),
+  })
+  useEffect(() => {
+    if (existingPod?.instance_id && !review && !restoredRef.current) {
+      restoredRef.current = true
+      expectRestartRef.current = false
+      sawDownRef.current = false
+      setReview({ instanceId: existingPod.instance_id, url: existingPod.url })
+      setMounted(existingPod.mounted ?? null)
+      setPhase("switching")
+    }
+  }, [existingPod, review])
+
+  // Poll the review pod's status until it's ready (running, and — after a
+  // create/swap — only once we've seen it restart).
+  const { data: reviewDetail } = useQuery({
+    queryKey: ["review-instance", review?.instanceId],
+    queryFn: () => api(`/api/v1/workspaces/instances/${review!.instanceId}`),
+    enabled: !!review && phase !== "ready",
+    refetchInterval: 2000,
+  })
+
+  useEffect(() => {
+    if (!review || phase === "ready") return
+    const status = (reviewDetail as any)?.pod_status
+    if (!status) return
+    if (expectRestartRef.current) {
+      if (status !== "Running") sawDownRef.current = true
+      if (sawDownRef.current && status === "Running") {
+        const t = setTimeout(() => {
+          setIframeKey((k) => k + 1)
+          setPhase("ready")
+        }, 3000)
+        return () => clearTimeout(t)
+      }
+    } else if (status === "Running") {
+      const t = setTimeout(() => setPhase("ready"), 1500)
+      return () => clearTimeout(t)
+    }
+  }, [reviewDetail, review, phase])
+
+  const launchMutation = useMutation({
+    mutationFn: async (vars: { submissionId: string }) => {
+      const fd = new FormData()
+      fd.append("submission_id", vars.submissionId)
+      return api(
+        `/api/v1/review/assignments/${assignmentId}/students/${selectedStudent.student_id}/launch`,
+        { method: "POST", body: fd },
+      )
+    },
+    onSuccess: (data: any, vars) => {
+      expectRestartRef.current = true
+      sawDownRef.current = false
+      setMounted(data.mounted ?? vars.submissionId)
+      setReview({ instanceId: data.instance_id, url: data.url })
+      setPhase("switching")
+    },
+    onError: (e: Error) => showErrorToast(e.message),
+  })
+
+  const startReview = (submissionId: string, vmId: string | null) => {
+    onFocusSubmission(vmId)
+    launchMutation.mutate({ submissionId })
+  }
+
+  const stopMutation = useMutation({
+    mutationFn: async () => {
+      if (!review) return
+      return api(`/api/v1/workspaces/instances/${review.instanceId}`, {
+        method: "DELETE",
+      })
+    },
+    onSuccess: () => {
+      setReview(null)
+      setMounted(null)
+      setPhase("idle")
+      restoredRef.current = true // don't auto-restore the pod we just stopped
+      showSuccessToast("Review workspace stopped")
+    },
+    onError: (e: Error) => showErrorToast(e.message),
+  })
+
+  const pct = (p: number | null | undefined) =>
+    p == null ? "—" : `${Math.round(p)}%`
+
+  const busy = launchMutation.isPending || phase === "switching"
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-lg flex items-center gap-2">
+          <UsersRound className="h-5 w-5" />
+          Review Submissions
+        </CardTitle>
+        <CardDescription>
+          Browse the students this assignment was visible to, pick a submission,
+          and review its code in a workspace pod alongside the automatic grade.
+          One review pod is reused per assignment — selecting another submission
+          swaps its contents in place.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <div className="grid gap-4 md:grid-cols-2">
+          {/* Students */}
+          <div className="rounded-lg border">
+            <div className="border-b px-3 py-2 text-sm font-medium">
+              Students
+            </div>
+            <div className="max-h-72 overflow-y-auto">
+              {loadingStudents ? (
+                <div className="p-3">
+                  <Skeleton className="h-20" />
+                </div>
+              ) : (students as any[])?.length ? (
+                (students as any[]).map((s) => (
+                  <button
+                    key={s.student_id}
+                    type="button"
+                    onClick={() => setSelectedStudent(s)}
+                    className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-accent ${
+                      selectedStudent?.student_id === s.student_id
+                        ? "bg-accent"
+                        : ""
+                    }`}
+                  >
+                    <span className="flex flex-col">
+                      <span className="font-medium">
+                        {s.student_name || s.student_email}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {s.student_email}
+                      </span>
+                    </span>
+                    <span className="text-xs text-muted-foreground whitespace-nowrap">
+                      {s.submission_count} sub
+                      {s.submission_count === 1 ? "" : "s"}
+                      {s.best_percentage != null &&
+                        ` · best ${pct(s.best_percentage)}`}
+                    </span>
+                  </button>
+                ))
+              ) : (
+                <p className="p-3 text-sm text-muted-foreground">
+                  No students have this assignment visible.
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Submissions of the selected student */}
+          <div className="rounded-lg border">
+            <div className="border-b px-3 py-2 text-sm font-medium">
+              {selectedStudent
+                ? `Submissions — ${
+                    selectedStudent.student_name ||
+                    selectedStudent.student_email
+                  }`
+                : "Submissions"}
+            </div>
+            <div className="max-h-72 overflow-y-auto">
+              {!selectedStudent ? (
+                <p className="p-3 text-sm text-muted-foreground">
+                  Select a student to see their submission history.
+                </p>
+              ) : loadingSubs ? (
+                <div className="p-3">
+                  <Skeleton className="h-20" />
+                </div>
+              ) : (
+                <>
+                  {(studentData?.submissions as any[])?.length ? (
+                    (studentData.submissions as any[]).map((sub) => {
+                      const isCurrent = mounted === sub.id
+                      return (
+                        <div
+                          key={sub.id}
+                          className={`flex items-center justify-between gap-2 px-3 py-2 text-sm border-b last:border-b-0 ${
+                            isCurrent ? "bg-primary/10" : ""
+                          }`}
+                        >
+                          <span className="flex flex-col">
+                            <span className="font-mono text-xs flex items-center gap-1.5">
+                              {isCurrent && (
+                                <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                              )}
+                              {sub.vm_submission_id}
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                              {new Date(sub.submitted_at).toLocaleString()}
+                              {sub.is_late && " · late"}
+                            </span>
+                          </span>
+                          <span className="flex items-center gap-2 whitespace-nowrap">
+                            <span className="text-xs">
+                              {sub.status === "completed" &&
+                              sub.earned_points != null
+                                ? `${sub.earned_points}/${sub.total_points}`
+                                : sub.status}
+                            </span>
+                            <LoadingButton
+                              size="sm"
+                              variant={isCurrent ? "secondary" : "outline"}
+                              loading={busy}
+                              disabled={
+                                !imageName || busy || (isCurrent && phase === "ready")
+                              }
+                              onClick={() =>
+                                startReview(sub.id, sub.vm_submission_id)
+                              }
+                            >
+                              <Play className="mr-1 h-3 w-3" />
+                              {isCurrent ? "Reviewing" : "Review"}
+                            </LoadingButton>
+                          </span>
+                        </div>
+                      )
+                    })
+                  ) : (
+                    <p className="p-3 text-sm text-muted-foreground">
+                      No submissions from this student.
+                    </p>
+                  )}
+                  {studentData?.onclose && (
+                    <div
+                      className={`flex items-center justify-between gap-2 px-3 py-2 text-sm border-t ${
+                        mounted === "onclose" ? "bg-primary/10" : "bg-muted/30"
+                      }`}
+                    >
+                      <span className="flex flex-col">
+                        <span className="text-xs font-medium flex items-center gap-1.5">
+                          {mounted === "onclose" && (
+                            <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                          )}
+                          Workspace at close
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          Captured when the assignment closed (ungraded)
+                        </span>
+                      </span>
+                      <LoadingButton
+                        size="sm"
+                        variant={mounted === "onclose" ? "secondary" : "outline"}
+                        loading={busy}
+                        disabled={
+                          !imageName ||
+                          busy ||
+                          (mounted === "onclose" && phase === "ready")
+                        }
+                        onClick={() => startReview("onclose", null)}
+                      >
+                        <Play className="mr-1 h-3 w-3" />
+                        {mounted === "onclose" ? "Reviewing" : "Review"}
+                      </LoadingButton>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {!imageName && (
+          <p className="text-xs text-destructive">
+            No workspace image configured — review pods cannot be launched.
+          </p>
+        )}
+
+        {/* Active review pod */}
+        {review && (
+          <div className="flex flex-col gap-3 rounded-lg border p-3">
+            <div className="flex items-center gap-3 flex-wrap">
+              <span className="text-sm font-medium">
+                {phase === "ready"
+                  ? "Review workspace ready"
+                  : "Switching submission…"}
+              </span>
+              {phase !== "ready" && (
+                <Loader2 className="h-4 w-4 animate-spin text-primary" />
+              )}
+              {phase === "ready" && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => window.open(review.url, "_blank")}
+                >
+                  <ExternalLink className="mr-2 h-4 w-4" />
+                  Open in New Tab
+                </Button>
+              )}
+              <LoadingButton
+                variant="destructive"
+                size="sm"
+                onClick={() => stopMutation.mutate()}
+                loading={stopMutation.isPending}
+              >
+                <Square className="mr-2 h-3 w-3" />
+                Stop
+              </LoadingButton>
+            </div>
+            {phase === "ready" ? (
+              <div className="rounded-lg border overflow-hidden">
+                <iframe
+                  key={iframeKey}
+                  src={review.url}
+                  className="w-full border-0"
+                  style={{ height: "70vh" }}
+                  allow="clipboard-read; clipboard-write"
+                  title="Review Workspace"
+                />
+              </div>
+            ) : (
+              <div className="flex flex-col items-center justify-center gap-3 py-12 rounded-lg border border-dashed">
+                <Loader2 className="h-7 w-7 animate-spin text-primary" />
+                <p className="text-sm text-muted-foreground">
+                  Loading the selected submission into the review workspace…
+                </p>
+              </div>
+            )}
           </div>
         )}
       </CardContent>

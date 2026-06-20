@@ -10,10 +10,12 @@ import tarfile
 import tempfile
 import shutil
 import base64
+from pathlib import Path
 from typing import Optional, List
 from datetime import datetime, timezone
 from evaluation import router as evaluation_router, init_evaluation_router
 from moss import router as moss_router, init_moss_router
+import storage
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
@@ -125,6 +127,10 @@ POD_CIDR = os.environ.get("POD_CIDR", "10.244.0.0/16")
 SERVICE_CIDR = os.environ.get("SERVICE_CIDR", "10.96.0.0/12")
 # Tiny alpine+iptables image used to apply egress rules in the pod netns.
 FIREWALL_IMAGE = f"{EXTERNAL_REGISTRY}/pod-firewall:latest"
+
+# Evaluations PVC mount (shared with the evaluation router). Used to stage
+# submission tarballs for review pods.
+EVALUATIONS_BASE = os.environ.get("EVALUATIONS_PATH", "/data/evaluations")
 
 # Models
 class VSCodeServerResponse(BaseModel):
@@ -407,25 +413,46 @@ def ensure_pvc(name: str, storage: str, labels: dict):
             )
             core_v1_api.create_namespaced_persistent_volume_claim(NAMESPACE, pvc)
 
-@app.post("/instances", response_model=VSCodeServerResponse)
-async def create_instance(
-    user_id: str = Form(...),
-    image_name: str = Form(...),
-    storage_size: str = Form("2Gi"),
-    assignment_id: Optional[str] = Form(None),
-    internet_allowed: bool = Form(True),
-):
-    """Create a VS Code Server instance"""
-    instance_id = f"{user_id}-{uuid.uuid4().hex[:6]}"
+def _provision_instance(
+    *,
+    user_id: str,
+    image_name: str,
+    storage_size: str = "2Gi",
+    internet_allowed: bool = True,
+    snapshot_source: Optional[str] = None,
+    app_label: str = "vscode-server",
+    extra_labels: Optional[dict] = None,
+    instance_id: Optional[str] = None,
+    clean_workspace: bool = False,
+    strategy: Optional[str] = None,
+    termination_grace: Optional[int] = None,
+) -> "VSCodeServerResponse":
+    """Provision a VS Code Server instance (Deployment + Service + Ingress).
+
+    Shared by the student workspace path (`create_instance`) and the
+    professor review path (`create_review_instance`).
+
+    `snapshot_source`, when given, is a path *relative to the evaluations PVC*
+    (e.g. ``_snapshots/<assign>/<user>/source.tar.gz`` for a student's last
+    submission, or ``_review/<instance>/source.tar.gz`` for a professor review
+    pod). An init container copies it into an emptyDir which init.sh restores
+    over /workspace.
+
+    `app_label` distinguishes student workspaces (``vscode-server``) from
+    review pods (``vscode-review``) so each can be listed and torn down
+    independently.
+    """
+    if instance_id is None:
+        instance_id = f"{user_id}-{uuid.uuid4().hex[:6]}"
     token = uuid.uuid4().hex
-    
+
     # Create shared PVC only
     ensure_pvc(
-        f"{user_id}-shared", 
-        storage_size, 
-        {"app": "vscode-server", "type": "shared", "user": user_id}
+        f"{user_id}-shared",
+        storage_size,
+        {"app": app_label, "type": "shared", "user": user_id}
     )
-    
+
     safe_name = sanitize_name(image_name)
     image_to_run = f"{EXTERNAL_REGISTRY}/{safe_name}:latest"
     
@@ -440,6 +467,11 @@ async def create_instance(
     core_v1_api.create_namespaced_config_map(NAMESPACE, cm)
     
     # Init script to start VS Code Server (workspace already in image at /workspace)
+    _clean_line = (
+        'echo "Clearing workspace for review..."; '
+        'rm -rf /workspace/* /workspace/.[!.]* 2>/dev/null || true'
+        if clean_workspace else "true"
+    )
     init_script = f"""#!/bin/bash
 set -e
 
@@ -454,7 +486,8 @@ find /shared -type f -exec chmod 644 {{}} \\;
 # If the init container copied a snapshot, restore it now.
 SNAP="/snapshot-staging/source.tar.gz"
 if [ -f "$SNAP" ]; then
-    echo "Restoring last submission snapshot over workspace..."
+    {_clean_line}
+    echo "Restoring submission snapshot over workspace..."
     tar xzf "$SNAP" -C /workspace 2>/dev/null || true
     echo "Snapshot restored."
 fi
@@ -561,13 +594,11 @@ exec "$CODE_BIN" serve-web \\
     if not internet_allowed:
         init_containers.append(build_firewall_init_container())
 
-    # If assignment_id is provided, add an init container that mounts the
+    # If a snapshot source is provided, add an init container that mounts the
     # evaluations PVC, copies the snapshot to the emptyDir, then exits.  The
     # PVC is only held for the few seconds the init container runs.
-    if assignment_id:
-        safe_user = sanitize_name(user_id)
-        safe_assign = sanitize_name(assignment_id)
-        snapshot_src = f"/evaluations/_snapshots/{safe_assign}/{safe_user}/source.tar.gz"
+    if snapshot_source:
+        snapshot_src = f"/evaluations/{snapshot_source.lstrip('/')}"
 
         pod_volumes.append(
             client.V1Volume(
@@ -610,13 +641,13 @@ exec "$CODE_BIN" serve-web \\
 
     # Create Deployment
     deployment_labels = {
-        "app": "vscode-server",
+        "app": app_label,
         "instance": instance_id,
         "user": user_id,
         "image": safe_name,
     }
-    if assignment_id:
-        deployment_labels["assignment"] = sanitize_name(assignment_id)
+    if extra_labels:
+        deployment_labels.update(extra_labels)
     deployment = client.V1Deployment(
         metadata=client.V1ObjectMeta(
             name=instance_id,
@@ -624,15 +655,20 @@ exec "$CODE_BIN" serve-web \\
         ),
         spec=client.V1DeploymentSpec(
             replicas=1,
+            strategy=(
+                client.V1DeploymentStrategy(type=strategy)
+                if strategy else None
+            ),
             selector=client.V1LabelSelector(
-                match_labels={"app": "vscode-server", "instance": instance_id}
+                match_labels={"app": app_label, "instance": instance_id}
             ),
             template=client.V1PodTemplateSpec(
                 metadata=client.V1ObjectMeta(
-                    labels={"app": "vscode-server", "instance": instance_id}
+                    labels={"app": app_label, "instance": instance_id}
                 ),
                 spec=client.V1PodSpec(
                     init_containers=init_containers or None,
+                    termination_grace_period_seconds=termination_grace,
                     host_aliases=[
                         client.V1HostAlias(
                             ip="127.0.0.1",
@@ -667,7 +703,7 @@ exec "$CODE_BIN" serve-web \\
             labels={"instance": instance_id}
         ),
         spec=client.V1ServiceSpec(
-            selector={"app": "vscode-server", "instance": instance_id},
+            selector={"app": app_label, "instance": instance_id},
             ports=[client.V1ServicePort(port=8000, target_port=8000)],
             type="ClusterIP"
         )
@@ -709,13 +745,240 @@ exec "$CODE_BIN" serve-web \\
         )
     )
     networking_v1_api.create_namespaced_ingress(NAMESPACE, ingress)
-    
+
     return VSCodeServerResponse(
         instance_id=instance_id,
         url=f"https://{BASE_DOMAIN}{path}?tkn={token}&folder=/workspace",
         access_token=token,
         status="Created"
     )
+
+
+@app.post("/instances", response_model=VSCodeServerResponse)
+async def create_instance(
+    user_id: str = Form(...),
+    image_name: str = Form(...),
+    storage_size: str = Form("2Gi"),
+    assignment_id: Optional[str] = Form(None),
+    internet_allowed: bool = Form(True),
+):
+    """Create a VS Code Server instance for a student workspace."""
+    extra_labels = {}
+    snapshot_source = None
+    if assignment_id:
+        safe_assign = sanitize_name(assignment_id)
+        safe_user = sanitize_name(user_id)
+        extra_labels["assignment"] = safe_assign
+        snapshot_source = f"_snapshots/{safe_assign}/{safe_user}/source.tar.gz"
+
+    return _provision_instance(
+        user_id=user_id,
+        image_name=image_name,
+        storage_size=storage_size,
+        internet_allowed=internet_allowed,
+        snapshot_source=snapshot_source,
+        app_label="vscode-server",
+        extra_labels=extra_labels or None,
+    )
+
+
+@app.get("/captures/{assignment_id}/{student_id}")
+def get_capture_status(assignment_id: str, student_id: str):
+    """Report whether an on-close workspace capture exists for a student."""
+    if not storage.is_configured():
+        return {"onclose": False}
+    key = storage.onclose_key(assignment_id, student_id)
+    try:
+        return {"onclose": storage.object_exists(key)}
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Capture status check failed: {e}")
+        return {"onclose": False}
+
+
+def _review_source_key(assignment_id: str, student_id: str, submission_id: str) -> str:
+    if submission_id == "onclose":
+        return storage.onclose_key(assignment_id, student_id)
+    return storage.submission_key(assignment_id, student_id, submission_id)
+
+
+def _stage_review_source(instance_id: str, source_key: str) -> None:
+    """Download a stored submission and (over)write the review pod's staged
+    source on the evaluations PVC, where its snapshot-copy init container reads
+    it on (re)start."""
+    try:
+        source_bytes = storage.download_bytes(source_key)
+    except Exception as e:
+        logger.error(f"Failed to fetch submission {source_key} from storage: {e}")
+        raise HTTPException(
+            status_code=404, detail=f"Stored submission not found: {source_key}"
+        )
+    stage_dir = Path(EVALUATIONS_BASE) / "_review" / instance_id
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    (stage_dir / "source.tar.gz").write_bytes(source_bytes)
+
+
+def _review_runtime(instance_id: str):
+    """Return (url, token, pod_status) for a review instance."""
+    token = "unknown"
+    try:
+        cm = core_v1_api.read_namespaced_config_map(f"{instance_id}-config", NAMESPACE)
+        token = cm.data.get("TOKEN", "unknown")
+    except client.exceptions.ApiException:
+        pass
+    pod_status = "Unknown"
+    pods = core_v1_api.list_namespaced_pod(
+        NAMESPACE, label_selector=f"instance={instance_id},app=vscode-review"
+    )
+    if pods.items:
+        running = [p for p in pods.items if p.status.phase == "Running"]
+        pod_status = (running[0] if running else pods.items[0]).status.phase
+    url = f"https://{BASE_DOMAIN}/instances/{instance_id}?tkn={token}&folder=/workspace"
+    return url, token, pod_status
+
+
+@app.post("/review-instances", response_model=VSCodeServerResponse)
+async def create_review_instance(
+    reviewer_id: str = Form(...),
+    student_id: str = Form(...),
+    assignment_id: str = Form(...),
+    image_name: str = Form(...),
+    submission_id: str = Form(...),
+    mounted_ref: str = Form(""),
+    storage_size: str = Form("2Gi"),
+):
+    """Provision a review pod for a professor, restoring a stored submission.
+
+    The source tarball is resolved from the MinIO submissions bucket by
+    `submission_id` (the vm submission id, or the literal "onclose" for the
+    on-close workspace capture), staged onto the evaluations PVC, and restored
+    into the review pod's /workspace. Labelled `app=vscode-review` so it is
+    never affected by the student-workspace teardown on assignment close.
+
+    `mounted_ref` is an opaque token the platform uses to track which of its
+    submissions is currently shown (stored as the `mounted` label).
+    """
+    if not storage.is_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Submission storage (MinIO) is not configured",
+        )
+
+    source_key = _review_source_key(assignment_id, student_id, submission_id)
+    instance_id = f"review-{sanitize_name(reviewer_id)}-{uuid.uuid4().hex[:6]}"
+    _stage_review_source(instance_id, source_key)
+
+    return _provision_instance(
+        user_id=sanitize_name(reviewer_id),
+        image_name=image_name,
+        storage_size=storage_size,
+        internet_allowed=True,
+        snapshot_source=f"_review/{instance_id}/source.tar.gz",
+        app_label="vscode-review",
+        clean_workspace=True,
+        strategy="Recreate",
+        termination_grace=2,
+        extra_labels={
+            "assignment": sanitize_name(assignment_id),
+            "student": sanitize_name(student_id),
+            "reviewer": sanitize_name(reviewer_id),
+            "submission": sanitize_name(submission_id),
+            "mounted": sanitize_name(mounted_ref) or "none",
+        },
+        instance_id=instance_id,
+    )
+
+
+@app.get("/review-instances")
+def list_review_instances(
+    reviewer_id: Optional[str] = None,
+    assignment_id: Optional[str] = None,
+):
+    """List review pods, filtered by reviewer and/or assignment, with the
+    submission each currently has mounted."""
+    selector = "app=vscode-review"
+    if reviewer_id:
+        selector += f",reviewer={sanitize_name(reviewer_id)}"
+    if assignment_id:
+        selector += f",assignment={sanitize_name(assignment_id)}"
+
+    deps = apps_v1_api.list_namespaced_deployment(NAMESPACE, label_selector=selector)
+    out = []
+    for dep in deps.items:
+        labels = dep.metadata.labels or {}
+        iid = labels.get("instance", dep.metadata.name)
+        url, token, pod_status = _review_runtime(iid)
+        out.append({
+            "instance_id": iid,
+            "reviewer": labels.get("reviewer"),
+            "assignment_id": labels.get("assignment"),
+            "student": labels.get("student"),
+            "submission": labels.get("submission"),
+            "mounted": labels.get("mounted"),
+            "url": url,
+            "access_token": token,
+            "pod_status": pod_status,
+            "created_at": get_time_ago(dep.metadata.creation_timestamp),
+        })
+    return out
+
+
+@app.post("/review-instances/{instance_id}/swap", response_model=VSCodeServerResponse)
+async def swap_review_instance(
+    instance_id: str,
+    assignment_id: str = Form(...),
+    student_id: str = Form(...),
+    submission_id: str = Form(...),
+    mounted_ref: str = Form(""),
+):
+    """Swap the submission shown in an existing review pod in place.
+
+    Re-stages the new submission onto the PVC and restarts the pod (Recreate),
+    so its init container clears /workspace and restores the new submission —
+    reusing the same Deployment/Service/Ingress/URL/token. The pod is briefly
+    unavailable during the restart, then returns with the new contents.
+    """
+    if not storage.is_configured():
+        raise HTTPException(status_code=503, detail="Submission storage not configured")
+
+    try:
+        dep = apps_v1_api.read_namespaced_deployment(instance_id, NAMESPACE)
+    except client.exceptions.ApiException as e:
+        if e.status == 404:
+            raise HTTPException(status_code=404, detail="Review pod not found")
+        raise
+    if (dep.metadata.labels or {}).get("app") != "vscode-review":
+        raise HTTPException(status_code=400, detail="Not a review pod")
+
+    source_key = _review_source_key(assignment_id, student_id, submission_id)
+    _stage_review_source(instance_id, source_key)
+
+    now = datetime.now(timezone.utc).isoformat()
+    patch = {
+        "metadata": {
+            "labels": {
+                "student": sanitize_name(student_id),
+                "submission": sanitize_name(submission_id),
+                "mounted": sanitize_name(mounted_ref) or "none",
+            }
+        },
+        "spec": {
+            "template": {
+                "metadata": {
+                    "annotations": {"vscode-manager/swapped-at": now}
+                }
+            }
+        },
+    }
+    apps_v1_api.patch_namespaced_deployment(instance_id, NAMESPACE, patch)
+
+    url, token, pod_status = _review_runtime(instance_id)
+    return VSCodeServerResponse(
+        instance_id=instance_id,
+        url=url,
+        access_token=token,
+        status="Swapping",
+    )
+
 
 @app.get("/instances", response_model=List[InstanceSummary])
 def list_instances(
@@ -800,8 +1063,9 @@ def get_instance(instance_id: str):
         created_at=get_time_ago(dep.metadata.creation_timestamp)
     )
 
-@app.delete("/instances/{instance_id}")
-def delete_instance(instance_id: str):
+def _delete_instance_resources(instance_id: str):
+    """Delete every Kubernetes resource backing an instance plus any review
+    staging files. Used by both delete_instance and the close teardown."""
     def delete_ignore_404(func, name, **kwargs):
         try:
             func(name, NAMESPACE, **kwargs)
@@ -816,7 +1080,67 @@ def delete_instance(instance_id: str):
     delete_ignore_404(core_v1_api.delete_namespaced_config_map, f"{instance_id}-config")
     delete_ignore_404(core_v1_api.delete_namespaced_config_map, f"{instance_id}-init")
 
+    # Review pods stage a submission tarball on the evaluations PVC — clean it.
+    review_stage = Path(EVALUATIONS_BASE) / "_review" / instance_id
+    if review_stage.exists():
+        shutil.rmtree(review_stage, ignore_errors=True)
+
+
+@app.delete("/instances/{instance_id}")
+def delete_instance(instance_id: str):
+    _delete_instance_resources(instance_id)
     return {"status": "Instance deleted", "instance_id": instance_id}
+
+
+def _run_close_teardown(assignment_id: str, instances: list):
+    """Background worker: for each student instance, snapshot its /workspace to
+    MinIO (so in-progress work is preserved and reviewable) then delete the
+    instance's resources. Runs off the request path so closing returns fast."""
+    from evaluation import _find_instance_pod, _snapshot_workspace
+
+    for instance_id, user_id in instances:
+        if storage.is_configured():
+            try:
+                pod_name = _find_instance_pod(instance_id)
+                source_tar = _snapshot_workspace(pod_name)
+                storage.upload_bytes(
+                    storage.onclose_key(assignment_id, user_id), source_tar
+                )
+            except Exception as e:  # noqa: BLE001 - never block teardown
+                logger.warning(
+                    f"On-close capture failed for instance {instance_id}: {e}"
+                )
+        _delete_instance_resources(instance_id)
+
+    logger.info(
+        f"Close teardown finished for {assignment_id}: {len(instances)} instance(s)"
+    )
+
+
+@app.post("/assignments/{assignment_id}/close-teardown")
+def close_teardown(assignment_id: str, background_tasks: BackgroundTasks):
+    """Schedule capture-then-delete of every student workspace for a closed
+    assignment, then return immediately.
+
+    The snapshot + delete loop runs as a background task: each student pod's
+    current /workspace is captured to MinIO before its Deployment / Service /
+    Ingress are deleted, so the workspace URL stops working and the student can
+    no longer connect. Review pods (``app=vscode-review``) are excluded.
+    """
+    safe_assign = sanitize_name(assignment_id)
+    deployments = apps_v1_api.list_namespaced_deployment(
+        NAMESPACE, label_selector=f"app=vscode-server,assignment={safe_assign}"
+    )
+    instances = [
+        (
+            (d.metadata.labels or {}).get("instance", d.metadata.name),
+            (d.metadata.labels or {}).get("user", "unknown"),
+        )
+        for d in deployments.items
+    ]
+
+    background_tasks.add_task(_run_close_teardown, assignment_id, instances)
+    return {"assignment_id": assignment_id, "scheduled": len(instances)}
 
 @app.delete("/shared/{user_id}")
 def delete_shared_storage(user_id: str):
