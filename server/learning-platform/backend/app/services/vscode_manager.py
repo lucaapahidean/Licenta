@@ -129,6 +129,7 @@ async def create_instance(
     user_id: str, image_name: str, storage_size: str = "2Gi",
     assignment_id: str | None = None,
     internet_allowed: bool = True,
+    shared_dir: bool = True,
 ) -> dict:
     """POST /instances — Launch a VS Code Server instance."""
     client = get_client()
@@ -137,6 +138,7 @@ async def create_instance(
         "image_name": image_name,
         "storage_size": storage_size,
         "internet_allowed": "true" if internet_allowed else "false",
+        "shared_dir": "true" if shared_dir else "false",
     }
     if assignment_id:
         data["assignment_id"] = assignment_id

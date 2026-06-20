@@ -81,6 +81,7 @@ function CourseDetail() {
   const comboboxRef = useRef<HTMLDivElement>(null)
   const [newDeadline, setNewDeadline] = useState("")
   const [newInternetAllowed, setNewInternetAllowed] = useState(true)
+  const [newSharedDirAllowed, setNewSharedDirAllowed] = useState(true)
 
   const { data: availableImages } = useQuery({
     queryKey: ["workspace-images"],
@@ -116,6 +117,7 @@ function CourseDetail() {
           course_id: courseId,
           image_name: newImage || undefined,
           internet_allowed: newInternetAllowed,
+          shared_dir_allowed: newSharedDirAllowed,
           deadline: newDeadline
             ? new Date(newDeadline).toISOString()
             : undefined,
@@ -131,6 +133,7 @@ function CourseDetail() {
       setImageDropdownOpen(false)
       setNewDeadline("")
       setNewInternetAllowed(true)
+      setNewSharedDirAllowed(true)
       queryClient.invalidateQueries({
         queryKey: ["assignments", "course", courseId],
       })
@@ -320,6 +323,31 @@ function CourseDetail() {
                           can reach the internet (install packages, extensions,
                           etc.). Disable to restrict workspaces to in-cluster
                           resources only.
+                        </InfoTooltip>
+                      </Label>
+                    </div>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <Checkbox
+                      id="new-shared-dir-allowed"
+                      checked={newSharedDirAllowed}
+                      onCheckedChange={(v) =>
+                        setNewSharedDirAllowed(v === true)
+                      }
+                      className="mt-0.5"
+                    />
+                    <div className="grid gap-1 leading-none">
+                      <Label
+                        htmlFor="new-shared-dir-allowed"
+                        className="flex items-center gap-1.5"
+                      >
+                        Allow shared directory
+                        <InfoTooltip>
+                          When enabled, each student's workspace mounts their
+                          personal shared directory — scratch space carried
+                          across their pods and assignments. Disable to give
+                          this assignment an isolated workspace with no shared
+                          storage.
                         </InfoTooltip>
                       </Label>
                     </div>

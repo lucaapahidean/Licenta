@@ -100,6 +100,7 @@ async def create_instance(
     # that vscode-manager uses to key snapshots on its PVC)
     vm_assignment_id = None
     internet_allowed = True
+    shared_dir_allowed = True
     if assignment_id:
         from app.models import Assignment, AssignmentStatus
         import uuid as _uuid
@@ -108,6 +109,8 @@ async def create_instance(
             if assignment:
                 # Students may only launch a workspace while the assignment is
                 # open. Once closed, pods are torn down and must stay gone.
+                # Professors are allowed to launch any time (e.g. to preview a
+                # draft assignment before publishing).
                 if (
                     current_user.role == UserRole.STUDENT
                     and assignment.status != AssignmentStatus.PUBLISHED
@@ -118,6 +121,7 @@ async def create_instance(
                     )
                 vm_assignment_id = assignment.vm_assignment_id
                 internet_allowed = assignment.internet_allowed
+                shared_dir_allowed = assignment.shared_dir_allowed
         except (ValueError, AttributeError):
             pass  # invalid UUID or no vm_assignment_id — skip restore
 
@@ -128,6 +132,7 @@ async def create_instance(
             storage_size=storage_size,
             assignment_id=vm_assignment_id,
             internet_allowed=internet_allowed,
+            shared_dir=shared_dir_allowed,
         )
     except VSCodeManagerError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)

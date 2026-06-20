@@ -426,6 +426,7 @@ def _provision_instance(
     clean_workspace: bool = False,
     strategy: Optional[str] = None,
     termination_grace: Optional[int] = None,
+    shared_dir: bool = True,
 ) -> "VSCodeServerResponse":
     """Provision a VS Code Server instance (Deployment + Service + Ingress).
 
@@ -446,12 +447,13 @@ def _provision_instance(
         instance_id = f"{user_id}-{uuid.uuid4().hex[:6]}"
     token = uuid.uuid4().hex
 
-    # Create shared PVC only
-    ensure_pvc(
-        f"{user_id}-shared",
-        storage_size,
-        {"app": app_label, "type": "shared", "user": user_id}
-    )
+    # Create the per-user shared PVC only when the shared directory is enabled.
+    if shared_dir:
+        ensure_pvc(
+            f"{user_id}-shared",
+            storage_size,
+            {"app": app_label, "type": "shared", "user": user_id}
+        )
 
     safe_name = sanitize_name(image_name)
     image_to_run = f"{EXTERNAL_REGISTRY}/{safe_name}:latest"
@@ -477,10 +479,12 @@ set -e
 
 echo "=== VS Code Server Instance Startup (Root Mode) ==="
 
-# 1. Setup Permissions for mounted volumes
-chown -R root:root /shared
-find /shared -type d -exec chmod 755 {{}} \\;
-find /shared -type f -exec chmod 644 {{}} \\;
+# 1. Setup Permissions for mounted volumes (only if the shared dir is mounted)
+if [ -d /shared ]; then
+    chown -R root:root /shared
+    find /shared -type d -exec chmod 755 {{}} \\;
+    find /shared -type f -exec chmod 644 {{}} \\;
+fi
 
 # Workspace is already baked into the image at /workspace with correct permissions.
 # If the init container copied a snapshot, restore it now.
@@ -553,10 +557,6 @@ exec "$CODE_BIN" serve-web \\
     # Build volume mounts and volumes for the main container
     container_volume_mounts = [
         client.V1VolumeMount(
-            name="shared",
-            mount_path="/shared"
-        ),
-        client.V1VolumeMount(
             name="init-script",
             mount_path="/init"
         ),
@@ -567,12 +567,6 @@ exec "$CODE_BIN" serve-web \\
         ),
     ]
     pod_volumes = [
-        client.V1Volume(
-            name="shared",
-            persistent_volume_claim=client.V1PersistentVolumeClaimVolumeSource(
-                claim_name=f"{user_id}-shared"
-            )
-        ),
         client.V1Volume(
             name="init-script",
             config_map=client.V1ConfigMapVolumeSource(
@@ -585,6 +579,20 @@ exec "$CODE_BIN" serve-web \\
             empty_dir=client.V1EmptyDirVolumeSource(),
         ),
     ]
+
+    # The per-user shared directory is optional per assignment.
+    if shared_dir:
+        container_volume_mounts.append(
+            client.V1VolumeMount(name="shared", mount_path="/shared")
+        )
+        pod_volumes.append(
+            client.V1Volume(
+                name="shared",
+                persistent_volume_claim=client.V1PersistentVolumeClaimVolumeSource(
+                    claim_name=f"{user_id}-shared"
+                )
+            )
+        )
 
     # Build init containers list. When internet access is denied for this
     # assignment, the firewall init container runs first to install egress
@@ -761,6 +769,7 @@ async def create_instance(
     storage_size: str = Form("2Gi"),
     assignment_id: Optional[str] = Form(None),
     internet_allowed: bool = Form(True),
+    shared_dir: bool = Form(True),
 ):
     """Create a VS Code Server instance for a student workspace."""
     extra_labels = {}
@@ -779,6 +788,7 @@ async def create_instance(
         snapshot_source=snapshot_source,
         app_label="vscode-server",
         extra_labels=extra_labels or None,
+        shared_dir=shared_dir,
     )
 
 

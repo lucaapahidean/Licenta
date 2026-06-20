@@ -45,6 +45,11 @@ export const AssignmentCreateSchema = {
             title: 'Internet Allowed',
             default: true
         },
+        shared_dir_allowed: {
+            type: 'boolean',
+            title: 'Shared Dir Allowed',
+            default: true
+        },
         course_id: {
             type: 'string',
             format: 'uuid',
@@ -123,6 +128,11 @@ export const AssignmentPublicSchema = {
         internet_allowed: {
             type: 'boolean',
             title: 'Internet Allowed',
+            default: true
+        },
+        shared_dir_allowed: {
+            type: 'boolean',
+            title: 'Shared Dir Allowed',
             default: true
         },
         id: {
@@ -264,6 +274,17 @@ export const AssignmentUpdateSchema = {
                 }
             ],
             title: 'Internet Allowed'
+        },
+        shared_dir_allowed: {
+            anyOf: [
+                {
+                    type: 'boolean'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Shared Dir Allowed'
         }
     },
     type: 'object',

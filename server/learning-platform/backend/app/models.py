@@ -302,6 +302,10 @@ class AssignmentBase(SQLModel):
     # in-cluster services. Defaults to True (unrestricted), matching the
     # platform's previous behaviour.
     internet_allowed: bool = Field(default=True)
+    # When False, student workspace pods for this assignment do NOT mount the
+    # per-user shared directory (the scratch space shared across a student's
+    # pods/assignments). Defaults to True, matching prior behaviour.
+    shared_dir_allowed: bool = Field(default=True)
 
 
 class AssignmentCreate(AssignmentBase):
@@ -317,6 +321,7 @@ class AssignmentUpdate(SQLModel):
     max_points: int | None = Field(default=None, ge=0)
     image_name: str | None = None
     internet_allowed: bool | None = None
+    shared_dir_allowed: bool | None = None
 
 
 class Assignment(AssignmentBase, table=True):
