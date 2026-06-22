@@ -26,14 +26,26 @@ scope — the platform already serves configs over authenticated HTTPS.
 
 from __future__ import annotations
 
+import base64
+import glob
 import gzip
 import hashlib
+import logging
+import os
 import plistlib
+import re
+import ssl
 from urllib.parse import urlparse
 
 from fastapi import HTTPException, Request
 
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
+
+_PEM_BLOCK_RE = re.compile(
+    r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", re.DOTALL
+)
 
 # Header SEB adds for the Config Key (platform-independent, stable across SEB
 # versions) and for the Browser Exam Key (per SEB build/platform).
@@ -208,7 +220,69 @@ def build_seb_settings(assignment) -> dict:
         "URLFilterEnableContentFilter": False,
         "urlFilterTrustedContent": False,
         "URLFilterRules": url_filter_rules,
+        # Trust the platform's (self-signed) TLS certs so SEB — which won't let
+        # the student click through a certificate warning — can load the exam.
+        "embeddedCertificates": _embedded_certificates(),
     }
+
+
+def _iter_cert_paths(spec: str):
+    """Yield certificate file paths from a comma-separated list of files and/or
+    directories (directories are scanned for *.crt / *.pem / *.cer)."""
+    for part in (p.strip() for p in spec.split(",")):
+        if not part:
+            continue
+        if os.path.isdir(part):
+            for ext in ("*.crt", "*.pem", "*.cer"):
+                yield from sorted(glob.glob(os.path.join(part, ext)))
+        elif os.path.isfile(part):
+            yield part
+
+
+def _certs_der_from_file(path: str) -> list[bytes]:
+    """Return the DER bytes of every certificate in a PEM or DER file."""
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+    except OSError as exc:
+        logger.warning("SEB: cannot read certificate %s: %s", path, exc)
+        return []
+    text = raw.decode("utf-8", errors="ignore")
+    if "-----BEGIN CERTIFICATE-----" in text:
+        ders: list[bytes] = []
+        for block in _PEM_BLOCK_RE.findall(text):
+            try:
+                ders.append(ssl.PEM_cert_to_DER_cert(block))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("SEB: bad PEM certificate in %s: %s", path, exc)
+        return ders
+    return [raw]  # already DER
+
+
+def _embedded_certificates() -> list[dict]:
+    """Build the ``embeddedCertificates`` array from the configured cert files.
+
+    Each certificate the platform serves TLS with (and/or its signing CA) is
+    embedded so SEB trusts the HTTPS endpoints. Empty when unconfigured.
+    """
+    spec = settings.SEB_EMBEDDED_CERT_FILE
+    if not spec:
+        return []
+    cert_type = settings.SEB_EMBEDDED_CERT_TYPE
+    entries: list[dict] = []
+    seen: set[bytes] = set()
+    for path in _iter_cert_paths(spec):
+        name = os.path.splitext(os.path.basename(path))[0]
+        for der in _certs_der_from_file(path):
+            if der in seen:
+                continue
+            seen.add(der)
+            entries.append({
+                "type": cert_type,
+                "name": name,
+                "certificateDataBase64": base64.b64encode(der).decode("ascii"),
+            })
+    return entries
 
 
 def generate_seb_file(assignment) -> bytes:

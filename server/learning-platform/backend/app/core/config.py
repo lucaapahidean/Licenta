@@ -96,6 +96,21 @@ class Settings(BaseSettings):
     VSCODE_MANAGER_URL: str = "http://vscode-manager-service.default.svc.cluster.local:80"
     VSCODE_EXTERNAL_DOMAIN: str = "vscode.k8s.local"
 
+    # ── Safe Exam Browser ──────────────────────────────────
+    # Comma-separated list of file or directory paths holding PEM/DER
+    # certificates to embed into generated .seb configs, so SEB trusts the
+    # platform's (self-signed) HTTPS endpoints. SEB rejects untrusted certs
+    # outright — there is no "proceed anyway" — so without this, opening the
+    # .seb fails with ERR_CERT_AUTHORITY_INVALID. The deployment mounts the
+    # platform and workspace TLS certs here. Empty disables embedding.
+    SEB_EMBEDDED_CERT_FILE: str | None = None
+    # Embedded certificate type: 0=SSL, 1=Identity, 2=CA, 3=Debug. 2 (CA)
+    # trusts the cert's chain regardless of hostname and suits a self-signed
+    # cluster CA. Use 3 (Debug, most lenient — also accepts wrong-hostname /
+    # expired) if your certs are self-signed leaves; name files after their
+    # hostname in that case.
+    SEB_EMBEDDED_CERT_TYPE: int = 2
+
     def _check_default_secret(self, var_name: str, value: str | None) -> None:
         if value == "changethis":
             message = (
