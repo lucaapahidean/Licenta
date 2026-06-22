@@ -329,13 +329,12 @@ class AssignmentUpdate(SQLModel):
     internet_allowed: bool | None = None
     shared_dir_allowed: bool | None = None
     seb_required: bool | None = None
-    # Safe Exam Browser keys/settings (professor-only). The Config Key and
-    # Browser Exam Key(s) are copy-pasted from the SEB Config Tool and used to
-    # verify the X-SafeExamBrowser-* request headers. Browser Exam Keys are
-    # newline-separated (one per SEB build/platform the professor supports).
+    # Safe Exam Browser keys (professor-only). The Config Key and Browser Exam
+    # Key(s) are copy-pasted from the SEB Config Tool and used to verify the
+    # X-SafeExamBrowser-* request headers. Browser Exam Keys are newline-
+    # separated (one per SEB build/platform the professor supports).
     seb_config_key: str | None = None
     seb_browser_exam_keys: str | None = None
-    seb_quit_url: str | None = None
 
 
 class Assignment(AssignmentBase, table=True):
@@ -349,7 +348,6 @@ class Assignment(AssignmentBase, table=True):
     # assignment payload.
     seb_config_key: str | None = Field(default=None, max_length=200)
     seb_browser_exam_keys: str | None = Field(default=None, sa_column=Column(Text))
-    seb_quit_url: str | None = Field(default=None, max_length=500)
     status: AssignmentStatus = Field(default=AssignmentStatus.DRAFT)
     deadline: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     pipeline_config: dict | None = Field(default=None, sa_column=Column(JSON))
@@ -402,7 +400,6 @@ class SebConfigPublic(SQLModel):
     seb_required: bool = False
     seb_config_key: str | None = None
     seb_browser_exam_keys: str | None = None
-    seb_quit_url: str | None = None
 
 
 # ═══════════════════════════════════════════════════════════════

@@ -132,6 +132,14 @@ function AssignmentDetail() {
   const { data: assignment, isLoading } = useQuery({
     queryKey: ["assignment", assignmentId],
     queryFn: () => apiJson(`/api/v1/assignments/${assignmentId}`),
+    // While a student is sitting this exam in SEB, poll so we notice the
+    // professor closing it and can redirect them out to the SEB quit page.
+    refetchInterval: (query) => {
+      const a = query.state.data as any
+      return isStudent && isSeb && a?.seb_required && a?.status === "published"
+        ? 5000
+        : false
+    },
   })
 
   // A SEB-required assignment, opened as a student inside Safe Exam Browser, is
@@ -144,6 +152,33 @@ function AssignmentDetail() {
     setLocked(examLocked)
     return () => setLocked(false)
   }, [examLocked, setLocked])
+
+  // Send SEB to its quit URL (which makes it quit / unlock the device) the
+  // moment the exam is no longer live for this student — i.e. the professor
+  // closed the assignment. The professor-close teardown already revoked the
+  // pod, exactly like a non-SEB close; this just ends the locked session.
+  useEffect(() => {
+    if (examLocked && assignment?.status === "closed") {
+      window.location.href = `${window.location.origin}/seb-quit`
+    }
+  }, [examLocked, assignment?.status])
+
+  // Finish the exam voluntarily: tear down the workspace (no more writing) and
+  // redirect to the SEB quit page so SEB unlocks the device.
+  const [finishing, setFinishing] = useState(false)
+  const finishExam = async () => {
+    setFinishing(true)
+    if (trackingInstanceId) {
+      try {
+        await api(`/api/v1/workspaces/instances/${trackingInstanceId}`, {
+          method: "DELETE",
+        })
+      } catch {
+        // Even if teardown fails, still end the locked session.
+      }
+    }
+    window.location.href = `${window.location.origin}/seb-quit`
+  }
 
   // Student submissions (uses normal endpoint which sanitizes reports)
   const { data: submissions } = useQuery({
@@ -766,22 +801,36 @@ function AssignmentDetail() {
                         Submit Solution
                       </LoadingButton>
                     )}
-                    <Button
-                      variant="outline"
-                      onClick={() => window.open(instanceUrl, "_blank")}
-                    >
-                      <ExternalLink className="mr-2 h-4 w-4" />
-                      Open in New Tab
-                    </Button>
-                    <LoadingButton
-                      variant="destructive"
-                      size="sm"
-                      onClick={() => stopMutation.mutate()}
-                      loading={stopMutation.isPending}
-                    >
-                      <Square className="mr-2 h-3 w-3" />
-                      Stop
-                    </LoadingButton>
+                    {!examLocked && (
+                      <Button
+                        variant="outline"
+                        onClick={() => window.open(instanceUrl, "_blank")}
+                      >
+                        <ExternalLink className="mr-2 h-4 w-4" />
+                        Open in New Tab
+                      </Button>
+                    )}
+                    {examLocked ? (
+                      <LoadingButton
+                        variant="destructive"
+                        size="sm"
+                        onClick={finishExam}
+                        loading={finishing}
+                      >
+                        <ShieldCheck className="mr-2 h-3 w-3" />
+                        Finish &amp; Exit Exam
+                      </LoadingButton>
+                    ) : (
+                      <LoadingButton
+                        variant="destructive"
+                        size="sm"
+                        onClick={() => stopMutation.mutate()}
+                        loading={stopMutation.isPending}
+                      >
+                        <Square className="mr-2 h-3 w-3" />
+                        Stop
+                      </LoadingButton>
+                    )}
                   </div>
 
                   {instanceUrl && (
@@ -1610,7 +1659,6 @@ function AssignmentSettingsCard({
   )
   const [editSebConfigKey, setEditSebConfigKey] = useState("")
   const [editSebBeks, setEditSebBeks] = useState("")
-  const [editSebQuitUrl, setEditSebQuitUrl] = useState("")
   const [sebDownloading, setSebDownloading] = useState(false)
 
   // The SEB keys are not part of the public assignment payload (they would leak
@@ -1624,7 +1672,6 @@ function AssignmentSettingsCard({
       setEditSebRequired(cfg.seb_required ?? false)
       setEditSebConfigKey(cfg.seb_config_key ?? "")
       setEditSebBeks(cfg.seb_browser_exam_keys ?? "")
-      setEditSebQuitUrl(cfg.seb_quit_url ?? "")
     } catch {
       // Keep whatever defaults are already in state.
     }
@@ -1679,7 +1726,6 @@ function AssignmentSettingsCard({
           seb_required: editSebRequired,
           seb_config_key: editSebConfigKey.trim() || null,
           seb_browser_exam_keys: editSebBeks.trim() || null,
-          seb_quit_url: editSebQuitUrl.trim() || null,
         }),
       }).then(async (r) => {
         if (!r.ok) {
@@ -2081,15 +2127,6 @@ function AssignmentSettingsCard({
                     rows={3}
                     value={editSebBeks}
                     onChange={(e) => setEditSebBeks(e.target.value)}
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="edit-seb-quit-url">Quit URL (optional)</Label>
-                  <Input
-                    id="edit-seb-quit-url"
-                    placeholder="https://… page that ends the exam"
-                    value={editSebQuitUrl}
-                    onChange={(e) => setEditSebQuitUrl(e.target.value)}
                   />
                 </div>
               </div>

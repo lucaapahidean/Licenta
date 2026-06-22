@@ -9,6 +9,7 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as SebQuitRouteImport } from './routes/seb-quit'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as RecoverPasswordRouteImport } from './routes/recover-password'
@@ -26,6 +27,11 @@ import { Route as LayoutAssignmentsIndexRouteImport } from './routes/_layout/ass
 import { Route as LayoutCoursesCourseIdRouteImport } from './routes/_layout/courses.$courseId'
 import { Route as LayoutAssignmentsAssignmentIdRouteImport } from './routes/_layout/assignments.$assignmentId'
 
+const SebQuitRoute = SebQuitRouteImport.update({
+  id: '/seb-quit',
+  path: '/seb-quit',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SignupRoute = SignupRouteImport.update({
   id: '/signup',
   path: '/signup',
@@ -112,6 +118,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/recover-password': typeof RecoverPasswordRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/seb-quit': typeof SebQuitRoute
   '/signup': typeof SignupRoute
   '/admin': typeof LayoutAdminRoute
   '/assignments': typeof LayoutAssignmentsRouteWithChildren
@@ -128,6 +135,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/recover-password': typeof RecoverPasswordRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/seb-quit': typeof SebQuitRoute
   '/signup': typeof SignupRoute
   '/admin': typeof LayoutAdminRoute
   '/groups': typeof LayoutGroupsRoute
@@ -145,6 +153,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/recover-password': typeof RecoverPasswordRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/seb-quit': typeof SebQuitRoute
   '/signup': typeof SignupRoute
   '/_layout/admin': typeof LayoutAdminRoute
   '/_layout/assignments': typeof LayoutAssignmentsRouteWithChildren
@@ -165,6 +174,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/recover-password'
     | '/reset-password'
+    | '/seb-quit'
     | '/signup'
     | '/admin'
     | '/assignments'
@@ -181,6 +191,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/recover-password'
     | '/reset-password'
+    | '/seb-quit'
     | '/signup'
     | '/admin'
     | '/groups'
@@ -197,6 +208,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/recover-password'
     | '/reset-password'
+    | '/seb-quit'
     | '/signup'
     | '/_layout/admin'
     | '/_layout/assignments'
@@ -216,11 +228,19 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   RecoverPasswordRoute: typeof RecoverPasswordRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
+  SebQuitRoute: typeof SebQuitRoute
   SignupRoute: typeof SignupRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/seb-quit': {
+      id: '/seb-quit'
+      path: '/seb-quit'
+      fullPath: '/seb-quit'
+      preLoaderRoute: typeof SebQuitRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/signup': {
       id: '/signup'
       path: '/signup'
@@ -391,6 +411,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   RecoverPasswordRoute: RecoverPasswordRoute,
   ResetPasswordRoute: ResetPasswordRoute,
+  SebQuitRoute: SebQuitRoute,
   SignupRoute: SignupRoute,
 }
 export const routeTree = rootRouteImport

@@ -34,13 +34,9 @@ def upgrade():
     op.add_column('assignment', sa.Column(
         'seb_browser_exam_keys', sa.Text(), nullable=True,
     ))
-    op.add_column('assignment', sa.Column(
-        'seb_quit_url', sa.String(length=500), nullable=True,
-    ))
 
 
 def downgrade():
-    op.drop_column('assignment', 'seb_quit_url')
     op.drop_column('assignment', 'seb_browser_exam_keys')
     op.drop_column('assignment', 'seb_config_key')
     op.drop_column('assignment', 'seb_required')

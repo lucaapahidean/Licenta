@@ -256,7 +256,6 @@ def get_seb_config(
         seb_required=a.seb_required,
         seb_config_key=a.seb_config_key,
         seb_browser_exam_keys=a.seb_browser_exam_keys,
-        seb_quit_url=a.seb_quit_url,
     )
 
 

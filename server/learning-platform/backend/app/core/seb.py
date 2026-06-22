@@ -156,7 +156,12 @@ def build_seb_settings(assignment) -> dict:
     """
     base = _platform_base_url()
     start_url = f"{base}/assignments/{assignment.id}"
-    quit_url = (getattr(assignment, "seb_quit_url", None) or base).strip()
+    # The platform manages the quit URL itself: a dedicated exit page that SEB
+    # only ever reaches when the exam ends (the student finishes, or the
+    # professor closes the assignment and the app redirects here). SEB quits as
+    # soon as it loads this URL, unlocking the device. It must differ from the
+    # Start URL, otherwise SEB would quit immediately on launch.
+    quit_url = f"{base}/seb-quit"
 
     host = urlparse(base).hostname or ""
     vscode_host = settings.VSCODE_EXTERNAL_DOMAIN
@@ -176,6 +181,8 @@ def build_seb_settings(assignment) -> dict:
         "sebConfigPurpose": 0,
         "startURL": start_url,
         "quitURL": quit_url,
+        # Quit straight away when the quit URL is reached (no confirm prompt).
+        "quitURLConfirm": False,
         # Send Browser & Config keys in HTTP headers so the platform can verify.
         "sendBrowserExamKey": True,
         "examSessionClearCookiesOnEnd": True,
