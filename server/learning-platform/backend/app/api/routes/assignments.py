@@ -303,13 +303,20 @@ def download_seb_file(
 # ── Finish assignment (student exam lock-out) ─────────────────
 
 @router.post("/{assignment_id}/finish", response_model=Message)
-def finish_assignment(
+async def finish_assignment(
     session: SessionDep,
     current_user: CurrentUser,
     assignment_id: uuid.UUID,
+    instance_id: str | None = Form(None),
 ) -> Any:
     """Mark this assignment as finished for the current student, locking them
-    out of re-entering it (no new workspace can be launched). Idempotent."""
+    out of re-entering it (no new workspace can be launched). Idempotent.
+
+    If the student still has a running workspace, it is captured (on-close
+    snapshot) and torn down here, so the professor can review a finished
+    student's work exactly like a normal close — same flow whether or not SEB
+    is enabled.
+    """
     if current_user.role != UserRole.STUDENT:
         raise HTTPException(
             status_code=403, detail="Only students can finish an assignment"
@@ -326,6 +333,22 @@ def finish_assignment(
             )
         )
         session.commit()
+
+    # Snapshot + delete the student's own workspace (verifying ownership first),
+    # producing the same on-close capture the close teardown would.
+    if instance_id and a.vm_assignment_id:
+        user_slug = current_user.email.split("@")[0].lower().replace(".", "-")
+        try:
+            status = await vscode_manager.get_instance_status(instance_id)
+            if status.get("user_id", "").startswith(user_slug):
+                await vscode_manager.capture_close_instance(
+                    instance_id, a.vm_assignment_id, user_slug
+                )
+        except VSCodeManagerError as e:
+            logger.warning(
+                f"Finish capture for assignment {a.id} failed: {e.detail}"
+            )
+
     return Message(message="Assignment finished")
 
 

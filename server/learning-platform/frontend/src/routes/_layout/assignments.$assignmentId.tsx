@@ -166,15 +166,19 @@ function AssignmentDetail() {
     }
   }, [examLocked, assignment?.status, finishedByMe])
 
-  // Finish the exam voluntarily: record the lock-out (no re-entry), tear down
-  // the workspace (no more writing), then redirect to the SEB quit page so SEB
-  // unlocks the device.
+  // Finish the exam voluntarily: record the lock-out (no re-entry) and let the
+  // backend capture + tear down the workspace (so the professor can review the
+  // finished work, same as a normal close), then redirect to the SEB quit page
+  // so SEB unlocks the device.
   const [finishing, setFinishing] = useState(false)
   const finishExam = async () => {
     setFinishing(true)
     try {
-      await apiJson(`/api/v1/assignments/${assignmentId}/finish`, {
+      const fd = new FormData()
+      if (trackingInstanceId) fd.append("instance_id", trackingInstanceId)
+      await api(`/api/v1/assignments/${assignmentId}/finish`, {
         method: "POST",
+        body: fd,
       })
     } catch (e) {
       // Don't end the session if we couldn't lock the student out — otherwise
@@ -182,15 +186,6 @@ function AssignmentDetail() {
       showErrorToast((e as Error).message)
       setFinishing(false)
       return
-    }
-    if (trackingInstanceId) {
-      try {
-        await api(`/api/v1/workspaces/instances/${trackingInstanceId}`, {
-          method: "DELETE",
-        })
-      } catch {
-        // Even if teardown fails, the lock-out is recorded; end the session.
-      }
     }
     window.location.href = `${window.location.origin}/seb-quit`
   }
