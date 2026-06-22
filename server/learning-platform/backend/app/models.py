@@ -380,6 +380,9 @@ class AssignmentPublic(AssignmentBase):
     evaluation_uploaded: bool
     created_at: datetime
     published_at: datetime | None
+    # True when the requesting student has finished (locked themselves out of)
+    # this assignment. Always False for professors/admins and in list views.
+    finished_by_me: bool = False
 
 
 class AssignmentsPublic(SQLModel):
@@ -428,6 +431,33 @@ class AssignmentGroup(SQLModel, table=True):
 class AssignmentGroupPublic(SQLModel):
     group_id: uuid.UUID
     group_name: str
+
+
+# ═══════════════════════════════════════════════════════════════
+#  Assignment completion (per-student exam lock-out)
+# ═══════════════════════════════════════════════════════════════
+
+class AssignmentCompletion(SQLModel, table=True):
+    """Records that a student has finished an assignment and is locked out of
+    re-entering it. Created when the student ends their Safe Exam Browser exam
+    session via "Finish & Exit". One row per (assignment, student)."""
+    __tablename__ = "assignment_completion"
+    __table_args__ = (
+        UniqueConstraint(
+            "assignment_id", "student_id", name="uq_assignment_completion"
+        ),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    assignment_id: uuid.UUID = Field(
+        foreign_key="assignment.id", nullable=False, ondelete="CASCADE"
+    )
+    student_id: uuid.UUID = Field(
+        foreign_key="user.id", nullable=False, ondelete="CASCADE"
+    )
+    finished_at: datetime = Field(
+        default_factory=utcnow, sa_type=DateTime(timezone=True)
+    )
 
 
 # ═══════════════════════════════════════════════════════════════

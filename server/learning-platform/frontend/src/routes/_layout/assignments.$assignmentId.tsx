@@ -147,6 +147,8 @@ function AssignmentDetail() {
   // gate (shown when not in SEB) stays unlocked so they can still get out and
   // download the SEB config.
   const sebRequired = !!assignment?.seb_required
+  // The student has finished (locked themselves out of) this assignment.
+  const finishedByMe = isStudent && !!assignment?.finished_by_me
   const examLocked = isStudent && sebRequired && isSeb
   useEffect(() => {
     setLocked(examLocked)
@@ -154,27 +156,40 @@ function AssignmentDetail() {
   }, [examLocked, setLocked])
 
   // Send SEB to its quit URL (which makes it quit / unlock the device) the
-  // moment the exam is no longer live for this student — i.e. the professor
-  // closed the assignment. The professor-close teardown already revoked the
-  // pod, exactly like a non-SEB close; this just ends the locked session.
+  // moment the exam is over for this student — the professor closed the
+  // assignment, or the student already finished it (e.g. re-opened SEB after
+  // finishing). The teardown already revoked the pod, exactly like a non-SEB
+  // close; this just ends the locked session.
   useEffect(() => {
-    if (examLocked && assignment?.status === "closed") {
+    if (examLocked && (assignment?.status === "closed" || finishedByMe)) {
       window.location.href = `${window.location.origin}/seb-quit`
     }
-  }, [examLocked, assignment?.status])
+  }, [examLocked, assignment?.status, finishedByMe])
 
-  // Finish the exam voluntarily: tear down the workspace (no more writing) and
-  // redirect to the SEB quit page so SEB unlocks the device.
+  // Finish the exam voluntarily: record the lock-out (no re-entry), tear down
+  // the workspace (no more writing), then redirect to the SEB quit page so SEB
+  // unlocks the device.
   const [finishing, setFinishing] = useState(false)
   const finishExam = async () => {
     setFinishing(true)
+    try {
+      await apiJson(`/api/v1/assignments/${assignmentId}/finish`, {
+        method: "POST",
+      })
+    } catch (e) {
+      // Don't end the session if we couldn't lock the student out — otherwise
+      // they could quit and re-enter.
+      showErrorToast((e as Error).message)
+      setFinishing(false)
+      return
+    }
     if (trackingInstanceId) {
       try {
         await api(`/api/v1/workspaces/instances/${trackingInstanceId}`, {
           method: "DELETE",
         })
       } catch {
-        // Even if teardown fails, still end the locked session.
+        // Even if teardown fails, the lock-out is recorded; end the session.
       }
     }
     window.location.href = `${window.location.origin}/seb-quit`
@@ -222,8 +237,10 @@ function AssignmentDetail() {
     queryFn: () =>
       api(`/api/v1/workspaces/instances?assignment_id=${assignmentId}`),
     // A SEB-locked assignment refuses to list instances outside SEB, so skip
-    // the query (and its 403) until the student is actually in SEB.
-    enabled: (isStudent && (!sebRequired || isSeb)) || canPreview,
+    // the query (and its 403) until the student is actually in SEB. Finished
+    // students are locked out, so don't query for them either.
+    enabled:
+      (isStudent && (!sebRequired || isSeb) && !finishedByMe) || canPreview,
   })
 
   // Groups that have visibility for this assignment (professor view)
@@ -730,12 +747,18 @@ function AssignmentDetail() {
         </Card>
       )}
 
+      {/* Student: finished this exam — locked out, can only review results */}
+      {isStudent &&
+        assignment.status === "published" &&
+        finishedByMe && <ExamFinishedCard />}
+
       {/* Student: Safe Exam Browser gate (assignment requires SEB, but the
           student is not in SEB yet) */}
       {isStudent &&
         assignment.status === "published" &&
         sebRequired &&
-        !isSeb && (
+        !isSeb &&
+        !finishedByMe && (
           <SebGate assignmentId={assignmentId} title={assignment.title} />
         )}
 
@@ -743,6 +766,7 @@ function AssignmentDetail() {
       {isStudent &&
         assignment.status === "published" &&
         assignment.image_name &&
+        !finishedByMe &&
         (!sebRequired || isSeb) && (
           <Card>
             <CardHeader>
@@ -810,7 +834,19 @@ function AssignmentDetail() {
                         Open in New Tab
                       </Button>
                     )}
-                    {examLocked ? (
+                    {/* Stop is always available — during the exam a student
+                        can stop and relaunch (e.g. to recover a broken pod)
+                        without finishing. */}
+                    <LoadingButton
+                      variant={examLocked ? "outline" : "destructive"}
+                      size="sm"
+                      onClick={() => stopMutation.mutate()}
+                      loading={stopMutation.isPending}
+                    >
+                      <Square className="mr-2 h-3 w-3" />
+                      {examLocked ? "Stop Workspace" : "Stop"}
+                    </LoadingButton>
+                    {examLocked && (
                       <LoadingButton
                         variant="destructive"
                         size="sm"
@@ -819,16 +855,6 @@ function AssignmentDetail() {
                       >
                         <ShieldCheck className="mr-2 h-3 w-3" />
                         Finish &amp; Exit Exam
-                      </LoadingButton>
-                    ) : (
-                      <LoadingButton
-                        variant="destructive"
-                        size="sm"
-                        onClick={() => stopMutation.mutate()}
-                        loading={stopMutation.isPending}
-                      >
-                        <Square className="mr-2 h-3 w-3" />
-                        Stop
                       </LoadingButton>
                     )}
                   </div>
@@ -1516,6 +1542,26 @@ function PublishDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+// ── Exam finished (student locked out) ────────────────────────
+
+function ExamFinishedCard() {
+  return (
+    <Card className="border-green-300 dark:border-green-900">
+      <CardHeader>
+        <CardTitle className="text-lg flex items-center gap-2">
+          <ShieldCheck className="h-5 w-5 text-green-600" />
+          You have finished this exam
+        </CardTitle>
+        <CardDescription>
+          Your exam session is over, so the workspace is closed and you can no
+          longer launch it or submit. You can still review your submissions and
+          results below.
+        </CardDescription>
+      </CardHeader>
+    </Card>
   )
 }
 

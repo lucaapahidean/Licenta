@@ -104,7 +104,8 @@ async def create_instance(
     internet_allowed = True
     shared_dir_allowed = True
     if assignment_id:
-        from app.models import Assignment, AssignmentStatus
+        from app.models import Assignment, AssignmentCompletion, AssignmentStatus
+        from sqlmodel import select
         import uuid as _uuid
         try:
             assignment = session.get(Assignment, _uuid.UUID(assignment_id))
@@ -121,6 +122,21 @@ async def create_instance(
                         status_code=403,
                         detail="This assignment is not open for workspaces.",
                     )
+                # A student who finished the exam is locked out: no new
+                # workspace, even though they may stop/relaunch freely *before*
+                # finishing.
+                if current_user.role == UserRole.STUDENT:
+                    finished = session.exec(
+                        select(AssignmentCompletion).where(
+                            AssignmentCompletion.assignment_id == assignment.id,
+                            AssignmentCompletion.student_id == current_user.id,
+                        )
+                    ).first()
+                    if finished:
+                        raise HTTPException(
+                            status_code=403,
+                            detail="You have finished this assignment.",
+                        )
                 # SEB-locked assignments may only be started from within Safe
                 # Exam Browser. Professors previewing a draft are exempt.
                 if current_user.role == UserRole.STUDENT:

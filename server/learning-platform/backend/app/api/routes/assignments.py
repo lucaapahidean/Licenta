@@ -12,6 +12,7 @@ from app.services import vscode_manager
 from app.services.vscode_manager import VSCodeManagerError
 from app.models import (
     Assignment,
+    AssignmentCompletion,
     AssignmentCreate,
     AssignmentGroup,
     AssignmentGroupPublic,
@@ -65,6 +66,16 @@ def _student_visible_assignment_ids(session, student_id: uuid.UUID):
     return select(AssignmentGroup.assignment_id).where(
         AssignmentGroup.group_id == group_id
     )
+
+
+def _has_finished(session, assignment_id: uuid.UUID, student_id: uuid.UUID) -> bool:
+    """True when the student has finished (locked out of) this assignment."""
+    return session.exec(
+        select(AssignmentCompletion).where(
+            AssignmentCompletion.assignment_id == assignment_id,
+            AssignmentCompletion.student_id == student_id,
+        )
+    ).first() is not None
 
 
 def _assert_can_view(session, current_user, a: Assignment) -> None:
@@ -198,6 +209,11 @@ def get_assignment(
                 status_code=403,
                 detail="Assignment not available for your group",
             )
+        # Surface the student's own lock-out state so the UI can show the
+        # "finished" panel instead of the workspace / SEB gate.
+        result = AssignmentPublic.model_validate(a)
+        result.finished_by_me = _has_finished(session, a.id, current_user.id)
+        return result
     elif current_user.role == UserRole.PROFESSOR:
         course = session.get(Course, a.course_id)
         if course and course.professor_id != current_user.id:
@@ -282,6 +298,35 @@ def download_seb_file(
             "Content-Disposition": f'attachment; filename="{filename}"',
         },
     )
+
+
+# ── Finish assignment (student exam lock-out) ─────────────────
+
+@router.post("/{assignment_id}/finish", response_model=Message)
+def finish_assignment(
+    session: SessionDep,
+    current_user: CurrentUser,
+    assignment_id: uuid.UUID,
+) -> Any:
+    """Mark this assignment as finished for the current student, locking them
+    out of re-entering it (no new workspace can be launched). Idempotent."""
+    if current_user.role != UserRole.STUDENT:
+        raise HTTPException(
+            status_code=403, detail="Only students can finish an assignment"
+        )
+    a = session.get(Assignment, assignment_id)
+    if not a:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    _assert_can_view(session, current_user, a)
+
+    if not _has_finished(session, assignment_id, current_user.id):
+        session.add(
+            AssignmentCompletion(
+                assignment_id=assignment_id, student_id=current_user.id
+            )
+        )
+        session.commit()
+    return Message(message="Assignment finished")
 
 
 # ── Create assignment ─────────────────────────────────────────
