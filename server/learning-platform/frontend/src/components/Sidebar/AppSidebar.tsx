@@ -3,19 +3,19 @@ import {
   ClipboardList,
   Container,
   Home,
+  Lock,
   Users,
   UsersRound,
 } from "lucide-react"
 
 import { SidebarAppearance } from "@/components/Common/Appearance"
-import { Logo } from "@/components/Common/Logo"
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
-  SidebarHeader,
 } from "@/components/ui/sidebar"
 import useAuth from "@/hooks/useAuth"
+import { useExamLock } from "@/hooks/useExamLock"
 import { type Item, Main } from "./Main"
 import { User } from "./User"
 
@@ -43,6 +43,7 @@ const adminItems: Item[] = [
 
 export function AppSidebar() {
   const { user: currentUser } = useAuth()
+  const { locked } = useExamLock()
 
   let items = studentItems
   if (currentUser?.role === "admin") {
@@ -51,12 +52,29 @@ export function AppSidebar() {
     items = professorItems
   }
 
+  // During a locked-down SEB exam, strip every navigation link and the account
+  // menu so the student cannot leave the assignment they are sitting.
+  if (locked) {
+    return (
+      <Sidebar collapsible="icon">
+        <SidebarContent>
+          <div className="flex items-center gap-2 px-4 py-4 text-sm text-muted-foreground group-data-[collapsible=icon]:justify-center">
+            <Lock className="h-4 w-4 shrink-0" />
+            <span className="group-data-[collapsible=icon]:hidden">
+              Navigation locked during exam
+            </span>
+          </div>
+        </SidebarContent>
+        <SidebarFooter>
+          <SidebarAppearance />
+        </SidebarFooter>
+      </Sidebar>
+    )
+  }
+
   return (
     <Sidebar collapsible="icon">
-      <SidebarHeader className="px-4 py-6 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:items-center">
-        <Logo variant="responsive" />
-      </SidebarHeader>
-      <SidebarContent>
+      <SidebarContent className="pt-2">
         <Main items={items} />
       </SidebarContent>
       <SidebarFooter>

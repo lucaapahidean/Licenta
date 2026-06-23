@@ -202,6 +202,20 @@ async def close_teardown(assignment_id: str) -> dict:
     return _check_response(resp)
 
 
+async def capture_close_instance(
+    instance_id: str, assignment_id: str, user_id: str
+) -> dict:
+    """POST /instances/{id}/capture-close — snapshot one student workspace to
+    its on-close capture, then delete it (per-student equivalent of the close
+    teardown, used when a student finishes a SEB exam)."""
+    client = get_client()
+    resp = await client.post(
+        f"/instances/{instance_id}/capture-close",
+        data={"assignment_id": assignment_id, "user_id": user_id},
+    )
+    return _check_response(resp)
+
+
 async def get_capture_status(assignment_id: str, student_id: str) -> dict:
     """GET /captures/{assignment_id}/{student_id} — on-close capture exists?"""
     client = get_client()

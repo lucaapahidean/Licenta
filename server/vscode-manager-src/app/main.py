@@ -1102,25 +1102,56 @@ def delete_instance(instance_id: str):
     return {"status": "Instance deleted", "instance_id": instance_id}
 
 
+@app.post("/instances/{instance_id}/capture-close")
+def capture_close_instance(
+    instance_id: str,
+    assignment_id: str = Form(...),
+    user_id: str = Form(...),
+):
+    """Snapshot a single student workspace to its on-close capture key, then
+    delete it — the per-student equivalent of close-teardown.
+
+    Used when a student finishes a Safe Exam Browser exam: their final
+    /workspace is captured exactly like a normal close would, so the professor
+    can review a finished student's work the same way (same `onclose` key the
+    close teardown and review flow already use). Runs inline (not as a
+    background task) so the snapshot is durably stored before we return and the
+    student leaves the exam.
+    """
+    _capture_and_delete_instance(assignment_id, instance_id, user_id)
+    return {"status": "Instance captured and deleted", "instance_id": instance_id}
+
+
+def _capture_and_delete_instance(
+    assignment_id: str, instance_id: str, user_id: str
+) -> None:
+    """Snapshot one workspace's /workspace to its on-close capture key
+    (best-effort — never blocks teardown) then delete the instance's resources.
+
+    The single source of truth shared by the assignment-wide close teardown
+    and the per-student finish path, so a finished student's capture is
+    byte-for-byte the same operation as one iteration of a normal close."""
+    if storage.is_configured():
+        from evaluation import _find_instance_pod, _snapshot_workspace
+        try:
+            pod_name = _find_instance_pod(instance_id)
+            source_tar = _snapshot_workspace(pod_name)
+            storage.upload_bytes(
+                storage.onclose_key(assignment_id, user_id), source_tar
+            )
+        except Exception as e:  # noqa: BLE001 - never block teardown
+            logger.warning(
+                f"On-close capture failed for instance {instance_id}: {e}"
+            )
+    _delete_instance_resources(instance_id)
+
+
 def _run_close_teardown(assignment_id: str, instances: list):
     """Background worker: for each student instance, snapshot its /workspace to
     MinIO (so in-progress work is preserved and reviewable) then delete the
     instance's resources. Runs off the request path so closing returns fast."""
-    from evaluation import _find_instance_pod, _snapshot_workspace
-
     for instance_id, user_id in instances:
-        if storage.is_configured():
-            try:
-                pod_name = _find_instance_pod(instance_id)
-                source_tar = _snapshot_workspace(pod_name)
-                storage.upload_bytes(
-                    storage.onclose_key(assignment_id, user_id), source_tar
-                )
-            except Exception as e:  # noqa: BLE001 - never block teardown
-                logger.warning(
-                    f"On-close capture failed for instance {instance_id}: {e}"
-                )
-        _delete_instance_resources(instance_id)
+        _capture_and_delete_instance(assignment_id, instance_id, user_id)
 
     logger.info(
         f"Close teardown finished for {assignment_id}: {len(instances)} instance(s)"

@@ -3,14 +3,16 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Form, HTTPException
+from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
 from sqlmodel import col, func, select
 
 from app.api.deps import CurrentUser, ProfessorUser, SessionDep
+from app.core import seb
 from app.services import vscode_manager
 from app.services.vscode_manager import VSCodeManagerError
 from app.models import (
     Assignment,
+    AssignmentCompletion,
     AssignmentCreate,
     AssignmentGroup,
     AssignmentGroupPublic,
@@ -24,6 +26,7 @@ from app.models import (
     Notification,
     NotificationType,
     PublishAssignmentBody,
+    SebConfigPublic,
     StudentGroup,
     StudentGroupMembership,
     UserRole,
@@ -63,6 +66,50 @@ def _student_visible_assignment_ids(session, student_id: uuid.UUID):
     return select(AssignmentGroup.assignment_id).where(
         AssignmentGroup.group_id == group_id
     )
+
+
+def _has_finished(session, assignment_id: uuid.UUID, student_id: uuid.UUID) -> bool:
+    """True when the student has finished (locked out of) this assignment."""
+    return session.exec(
+        select(AssignmentCompletion).where(
+            AssignmentCompletion.assignment_id == assignment_id,
+            AssignmentCompletion.student_id == student_id,
+        )
+    ).first() is not None
+
+
+def _assert_can_view(session, current_user, a: Assignment) -> None:
+    """Raise 403/404 unless the user may view this assignment (same rules as
+    GET /assignments/{id})."""
+    if current_user.role == UserRole.STUDENT:
+        group_id = _student_group_id(session, current_user.id)
+        if group_id is None:
+            raise HTTPException(status_code=403, detail="Not in any group")
+        enrolled = session.exec(
+            select(Enrollment).where(
+                Enrollment.group_id == group_id,
+                Enrollment.course_id == a.course_id,
+            )
+        ).first()
+        if not enrolled:
+            raise HTTPException(status_code=403, detail="Not enrolled")
+        if a.status not in (AssignmentStatus.PUBLISHED, AssignmentStatus.CLOSED):
+            raise HTTPException(status_code=403, detail="Assignment not available")
+        visible = session.exec(
+            select(AssignmentGroup).where(
+                AssignmentGroup.assignment_id == a.id,
+                AssignmentGroup.group_id == group_id,
+            )
+        ).first()
+        if not visible:
+            raise HTTPException(
+                status_code=403,
+                detail="Assignment not available for your group",
+            )
+    elif current_user.role == UserRole.PROFESSOR:
+        course = session.get(Course, a.course_id)
+        if course and course.professor_id != current_user.id:
+            raise HTTPException(status_code=403, detail="Not your course")
 
 
 # ── List assignments ──────────────────────────────────────────
@@ -162,6 +209,11 @@ def get_assignment(
                 status_code=403,
                 detail="Assignment not available for your group",
             )
+        # Surface the student's own lock-out state so the UI can show the
+        # "finished" panel instead of the workspace / SEB gate.
+        result = AssignmentPublic.model_validate(a)
+        result.finished_by_me = _has_finished(session, a.id, current_user.id)
+        return result
     elif current_user.role == UserRole.PROFESSOR:
         course = session.get(Course, a.course_id)
         if course and course.professor_id != current_user.id:
@@ -203,6 +255,138 @@ def get_assignment_groups(
     return result
 
 
+# ── Safe Exam Browser config ──────────────────────────────────
+
+@router.get("/{assignment_id}/seb-config", response_model=SebConfigPublic)
+def get_seb_config(
+    session: SessionDep,
+    current_user: ProfessorUser,
+    assignment_id: uuid.UUID,
+) -> Any:
+    """Professor-only: read back this assignment's SEB keys for editing."""
+    a = session.get(Assignment, assignment_id)
+    if not a:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    _check_course_ownership(session, current_user, a.course_id)
+    return SebConfigPublic(
+        seb_required=a.seb_required,
+        seb_config_key=a.seb_config_key,
+        seb_browser_exam_keys=a.seb_browser_exam_keys,
+        seb_config_uploaded=a.seb_config_file is not None,
+    )
+
+
+@router.get("/{assignment_id}/seb-file")
+def download_seb_file(
+    session: SessionDep,
+    current_user: CurrentUser,
+    assignment_id: uuid.UUID,
+    starter: bool = False,
+) -> Any:
+    """Download a .seb config to launch SEB for this assignment.
+
+    Default: the file students use to launch — the professor's uploaded SEB
+    Config Tool file when present (so its Config Key matches the pasted key),
+    otherwise the generated starter. ``?starter=true`` always returns the
+    freshly generated starter the professor loads into the SEB Config Tool.
+    """
+    a = session.get(Assignment, assignment_id)
+    if not a:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    _assert_can_view(session, current_user, a)
+
+    if not starter and a.seb_config_file:
+        data = a.seb_config_file
+    else:
+        data = seb.generate_seb_file(a)
+    filename = f"assignment-{a.id}.seb"
+    return Response(
+        content=data,
+        media_type="application/seb",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
+    )
+
+
+@router.post("/{assignment_id}/seb-file", response_model=Message)
+async def upload_seb_file(
+    session: SessionDep,
+    current_user: ProfessorUser,
+    assignment_id: uuid.UUID,
+    file: UploadFile = File(...),
+) -> Any:
+    """Professor uploads the .seb saved by the SEB Config Tool. Students then
+    download this exact file to launch, so its Config Key matches the key the
+    professor pasted into the assignment."""
+    a = session.get(Assignment, assignment_id)
+    if not a:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    _check_course_ownership(session, current_user, a.course_id)
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Empty file")
+    if len(content) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File too large")
+    a.seb_config_file = content
+    session.add(a)
+    session.commit()
+    return Message(message="SEB config uploaded")
+
+
+# ── Finish assignment (student exam lock-out) ─────────────────
+
+@router.post("/{assignment_id}/finish", response_model=Message)
+async def finish_assignment(
+    session: SessionDep,
+    current_user: CurrentUser,
+    assignment_id: uuid.UUID,
+    instance_id: str | None = Form(None),
+) -> Any:
+    """Mark this assignment as finished for the current student, locking them
+    out of re-entering it (no new workspace can be launched). Idempotent.
+
+    If the student still has a running workspace, it is captured (on-close
+    snapshot) and torn down here, so the professor can review a finished
+    student's work exactly like a normal close — same flow whether or not SEB
+    is enabled.
+    """
+    if current_user.role != UserRole.STUDENT:
+        raise HTTPException(
+            status_code=403, detail="Only students can finish an assignment"
+        )
+    a = session.get(Assignment, assignment_id)
+    if not a:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    _assert_can_view(session, current_user, a)
+
+    if not _has_finished(session, assignment_id, current_user.id):
+        session.add(
+            AssignmentCompletion(
+                assignment_id=assignment_id, student_id=current_user.id
+            )
+        )
+        session.commit()
+
+    # Snapshot + delete the student's own workspace (verifying ownership first),
+    # producing the same on-close capture the close teardown would.
+    if instance_id and a.vm_assignment_id:
+        user_slug = current_user.email.split("@")[0].lower().replace(".", "-")
+        try:
+            status = await vscode_manager.get_instance_status(instance_id)
+            if status.get("user_id", "").startswith(user_slug):
+                await vscode_manager.capture_close_instance(
+                    instance_id, a.vm_assignment_id, user_slug
+                )
+        except VSCodeManagerError as e:
+            logger.warning(
+                f"Finish capture for assignment {a.id} failed: {e.detail}"
+            )
+
+    return Message(message="Assignment finished")
+
+
 # ── Create assignment ─────────────────────────────────────────
 
 @router.post("/", response_model=AssignmentPublic)
@@ -238,6 +422,31 @@ def update_assignment(
         raise HTTPException(status_code=404, detail="Assignment not found")
     _check_course_ownership(session, current_user, a.course_id)
     a.sqlmodel_update(body.model_dump(exclude_unset=True))
+
+    # SEB keys and the uploaded exam config must go together: a pasted key with
+    # no uploaded file means students download the starter (whose Config Key
+    # won't match); an uploaded file with no key silently falls back to the weak
+    # user-agent check. Require both, or neither (neither = UA fallback).
+    if a.seb_required:
+        has_key = bool(a.seb_config_key or a.seb_browser_exam_keys)
+        has_file = a.seb_config_file is not None
+        if has_key and not has_file:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Upload the .seb file you saved in the SEB Config Tool — a "
+                    "Config/Browser Exam Key is set but no exam config is uploaded."
+                ),
+            )
+        if has_file and not has_key:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Paste the Config Key (and/or Browser Exam Key) for the "
+                    "uploaded exam config."
+                ),
+            )
+
     session.add(a)
     session.commit()
     session.refresh(a)

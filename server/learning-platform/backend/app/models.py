@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from enum import Enum
 
 from pydantic import EmailStr
-from sqlalchemy import Column, DateTime, Text, JSON, UniqueConstraint
+from sqlalchemy import Column, DateTime, LargeBinary, Text, JSON, UniqueConstraint
 from sqlmodel import Field, Relationship, SQLModel
 
 
@@ -306,6 +306,12 @@ class AssignmentBase(SQLModel):
     # per-user shared directory (the scratch space shared across a student's
     # pods/assignments). Defaults to True, matching prior behaviour.
     shared_dir_allowed: bool = Field(default=True)
+    # When True, this assignment is locked down behind Safe Exam Browser (SEB):
+    # students may only enter/start it from within SEB, the platform refuses to
+    # launch a workspace for requests that don't carry valid SEB keys, and the
+    # in-app navigation is hidden so they cannot reach other assignments while
+    # the exam is running. Defaults to False (no SEB requirement).
+    seb_required: bool = Field(default=False)
 
 
 class AssignmentCreate(AssignmentBase):
@@ -322,6 +328,13 @@ class AssignmentUpdate(SQLModel):
     image_name: str | None = None
     internet_allowed: bool | None = None
     shared_dir_allowed: bool | None = None
+    seb_required: bool | None = None
+    # Safe Exam Browser keys (professor-only). The Config Key and Browser Exam
+    # Key(s) are copy-pasted from the SEB Config Tool and used to verify the
+    # X-SafeExamBrowser-* request headers. Browser Exam Keys are newline-
+    # separated (one per SEB build/platform the professor supports).
+    seb_config_key: str | None = None
+    seb_browser_exam_keys: str | None = None
 
 
 class Assignment(AssignmentBase, table=True):
@@ -330,6 +343,17 @@ class Assignment(AssignmentBase, table=True):
         foreign_key="course.id", nullable=False, ondelete="CASCADE"
     )
     image_name: str | None = Field(default=None, max_length=200)
+    # SEB keys are kept on the table (and exposed only to the owning professor
+    # via a dedicated endpoint) so they never leak to students in the public
+    # assignment payload.
+    seb_config_key: str | None = Field(default=None, max_length=200)
+    seb_browser_exam_keys: str | None = Field(default=None, sa_column=Column(Text))
+    # The exam .seb config file the professor saved in the SEB Config Tool and
+    # uploaded back. Served to students for launch so their file's Config Key
+    # matches the key pasted above. Stored as bytes (no need to expose it).
+    seb_config_file: bytes | None = Field(
+        default=None, sa_column=Column(LargeBinary)
+    )
     status: AssignmentStatus = Field(default=AssignmentStatus.DRAFT)
     deadline: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     pipeline_config: dict | None = Field(default=None, sa_column=Column(JSON))
@@ -362,6 +386,9 @@ class AssignmentPublic(AssignmentBase):
     evaluation_uploaded: bool
     created_at: datetime
     published_at: datetime | None
+    # True when the requesting student has finished (locked themselves out of)
+    # this assignment. Always False for professors/admins and in list views.
+    finished_by_me: bool = False
 
 
 class AssignmentsPublic(SQLModel):
@@ -373,6 +400,18 @@ class PublishAssignmentBody(SQLModel):
     """Body for publishing an assignment — specifies which enrolled groups
     will be able to see it."""
     group_ids: list[uuid.UUID]
+
+
+class SebConfigPublic(SQLModel):
+    """Professor-only view of an assignment's Safe Exam Browser keys, returned
+    by GET /assignments/{id}/seb-config so the settings dialog can pre-fill the
+    Config Key / Browser Exam Keys / quit URL without leaking them to students."""
+    seb_required: bool = False
+    seb_config_key: str | None = None
+    seb_browser_exam_keys: str | None = None
+    # Whether the professor has uploaded the SEB Config Tool's saved .seb that
+    # students download for launch.
+    seb_config_uploaded: bool = False
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -401,6 +440,33 @@ class AssignmentGroup(SQLModel, table=True):
 class AssignmentGroupPublic(SQLModel):
     group_id: uuid.UUID
     group_name: str
+
+
+# ═══════════════════════════════════════════════════════════════
+#  Assignment completion (per-student exam lock-out)
+# ═══════════════════════════════════════════════════════════════
+
+class AssignmentCompletion(SQLModel, table=True):
+    """Records that a student has finished an assignment and is locked out of
+    re-entering it. Created when the student ends their Safe Exam Browser exam
+    session via "Finish & Exit". One row per (assignment, student)."""
+    __tablename__ = "assignment_completion"
+    __table_args__ = (
+        UniqueConstraint(
+            "assignment_id", "student_id", name="uq_assignment_completion"
+        ),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    assignment_id: uuid.UUID = Field(
+        foreign_key="assignment.id", nullable=False, ondelete="CASCADE"
+    )
+    student_id: uuid.UUID = Field(
+        foreign_key="user.id", nullable=False, ondelete="CASCADE"
+    )
+    finished_at: datetime = Field(
+        default_factory=utcnow, sa_type=DateTime(timezone=True)
+    )
 
 
 # ═══════════════════════════════════════════════════════════════
