@@ -2,7 +2,6 @@ import {
   BookOpen,
   ClipboardList,
   Container,
-  GraduationCap,
   Home,
   Lock,
   Users,
@@ -14,25 +13,11 @@ import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
-  SidebarHeader,
 } from "@/components/ui/sidebar"
 import useAuth from "@/hooks/useAuth"
 import { useExamLock } from "@/hooks/useExamLock"
 import { type Item, Main } from "./Main"
 import { User } from "./User"
-
-// Non-clickable brand for the sidebar header. Deliberately not a link: during a
-// locked exam it must not offer any way to navigate away from the assignment.
-function Brand() {
-  return (
-    <div className="flex items-center gap-2 font-semibold group-data-[collapsible=icon]:justify-center">
-      <GraduationCap className="h-5 w-5 shrink-0" />
-      <span className="group-data-[collapsible=icon]:hidden">
-        Learning Platform
-      </span>
-    </div>
-  )
-}
 
 const studentItems: Item[] = [
   { icon: Home, title: "Dashboard", path: "/" },
@@ -72,11 +57,8 @@ export function AppSidebar() {
   if (locked) {
     return (
       <Sidebar collapsible="icon">
-        <SidebarHeader className="px-4 py-6 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:items-center">
-          <Brand />
-        </SidebarHeader>
         <SidebarContent>
-          <div className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground group-data-[collapsible=icon]:justify-center">
+          <div className="flex items-center gap-2 px-4 py-4 text-sm text-muted-foreground group-data-[collapsible=icon]:justify-center">
             <Lock className="h-4 w-4 shrink-0" />
             <span className="group-data-[collapsible=icon]:hidden">
               Navigation locked during exam
@@ -92,10 +74,7 @@ export function AppSidebar() {
 
   return (
     <Sidebar collapsible="icon">
-      <SidebarHeader className="px-4 py-6 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:items-center">
-        <Brand />
-      </SidebarHeader>
-      <SidebarContent>
+      <SidebarContent className="pt-2">
         <Main items={items} />
       </SidebarContent>
       <SidebarFooter>
