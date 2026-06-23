@@ -2,15 +2,14 @@ import {
   BookOpen,
   ClipboardList,
   Container,
+  GraduationCap,
   Home,
+  Lock,
   Users,
   UsersRound,
 } from "lucide-react"
 
-import { Lock } from "lucide-react"
-
 import { SidebarAppearance } from "@/components/Common/Appearance"
-import { Logo } from "@/components/Common/Logo"
 import {
   Sidebar,
   SidebarContent,
@@ -21,6 +20,19 @@ import useAuth from "@/hooks/useAuth"
 import { useExamLock } from "@/hooks/useExamLock"
 import { type Item, Main } from "./Main"
 import { User } from "./User"
+
+// Non-clickable brand for the sidebar header. Deliberately not a link: during a
+// locked exam it must not offer any way to navigate away from the assignment.
+function Brand() {
+  return (
+    <div className="flex items-center gap-2 font-semibold group-data-[collapsible=icon]:justify-center">
+      <GraduationCap className="h-5 w-5 shrink-0" />
+      <span className="group-data-[collapsible=icon]:hidden">
+        Learning Platform
+      </span>
+    </div>
+  )
+}
 
 const studentItems: Item[] = [
   { icon: Home, title: "Dashboard", path: "/" },
@@ -61,7 +73,7 @@ export function AppSidebar() {
     return (
       <Sidebar collapsible="icon">
         <SidebarHeader className="px-4 py-6 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:items-center">
-          <Logo variant="responsive" />
+          <Brand />
         </SidebarHeader>
         <SidebarContent>
           <div className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground group-data-[collapsible=icon]:justify-center">
@@ -81,7 +93,7 @@ export function AppSidebar() {
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader className="px-4 py-6 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:items-center">
-        <Logo variant="responsive" />
+        <Brand />
       </SidebarHeader>
       <SidebarContent>
         <Main items={items} />
