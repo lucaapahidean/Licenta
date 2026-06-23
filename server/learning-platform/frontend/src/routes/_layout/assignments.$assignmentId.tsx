@@ -1815,6 +1815,26 @@ function AssignmentSettingsCard({
     onError: (e: Error) => showErrorToast(e.message),
   })
 
+  // SEB keys and the uploaded exam config must be set together, or not at all.
+  const handleSave = () => {
+    if (editSebRequired) {
+      const hasKey = !!(editSebConfigKey.trim() || editSebBeks.trim())
+      if (hasKey && !sebUploaded) {
+        showErrorToast(
+          "Upload the .seb file you saved in the SEB Config Tool — you pasted a key but no exam config is uploaded.",
+        )
+        return
+      }
+      if (sebUploaded && !hasKey) {
+        showErrorToast(
+          "Paste the Config Key (and/or Browser Exam Key) for the uploaded exam config.",
+        )
+        return
+      }
+    }
+    updateMutation.mutate()
+  }
+
   return (
     <>
       <Card>
@@ -2251,7 +2271,7 @@ function AssignmentSettingsCard({
               <Button variant="outline">Cancel</Button>
             </DialogClose>
             <LoadingButton
-              onClick={() => updateMutation.mutate()}
+              onClick={handleSave}
               loading={updateMutation.isPending}
             >
               Save

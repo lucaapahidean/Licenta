@@ -422,6 +422,31 @@ def update_assignment(
         raise HTTPException(status_code=404, detail="Assignment not found")
     _check_course_ownership(session, current_user, a.course_id)
     a.sqlmodel_update(body.model_dump(exclude_unset=True))
+
+    # SEB keys and the uploaded exam config must go together: a pasted key with
+    # no uploaded file means students download the starter (whose Config Key
+    # won't match); an uploaded file with no key silently falls back to the weak
+    # user-agent check. Require both, or neither (neither = UA fallback).
+    if a.seb_required:
+        has_key = bool(a.seb_config_key or a.seb_browser_exam_keys)
+        has_file = a.seb_config_file is not None
+        if has_key and not has_file:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Upload the .seb file you saved in the SEB Config Tool — a "
+                    "Config/Browser Exam Key is set but no exam config is uploaded."
+                ),
+            )
+        if has_file and not has_key:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Paste the Config Key (and/or Browser Exam Key) for the "
+                    "uploaded exam config."
+                ),
+            )
+
     session.add(a)
     session.commit()
     session.refresh(a)

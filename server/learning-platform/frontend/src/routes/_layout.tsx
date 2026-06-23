@@ -13,9 +13,12 @@ import { isLoggedIn } from "@/hooks/useAuth"
 
 export const Route = createFileRoute("/_layout")({
   component: Layout,
-  beforeLoad: async () => {
+  beforeLoad: async ({ location }) => {
     if (!isLoggedIn()) {
-      throw redirect({ to: "/login" })
+      // Remember where we were headed (e.g. the SEB start URL
+      // /assignments/<id>) so login can return the student there instead of
+      // dropping them on the dashboard.
+      throw redirect({ to: "/login", search: { redirect: location.href } })
     }
   },
 })

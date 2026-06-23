@@ -48,7 +48,14 @@ const useAuth = () => {
   const loginMutation = useMutation({
     mutationFn: login,
     onSuccess: () => {
-      navigate({ to: "/" })
+      // Return to the page the user was sent to login from (e.g. the SEB start
+      // URL /assignments/<id>), if it's a safe same-origin path.
+      const target = new URLSearchParams(window.location.search).get("redirect")
+      if (target && target.startsWith("/") && !target.startsWith("//")) {
+        window.location.href = target
+      } else {
+        navigate({ to: "/" })
+      }
     },
     onError: handleError.bind(showErrorToast),
   })

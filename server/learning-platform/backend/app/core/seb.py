@@ -186,8 +186,12 @@ def build_seb_settings(assignment) -> dict:
         # Send Browser & Config keys in HTTP headers so the platform can verify.
         "sendBrowserExamKey": True,
         "examSessionClearCookiesOnEnd": True,
-        # Kiosk / lockdown.
-        "allowQuit": True,
+        # Kiosk / lockdown. Manual quitting is disabled: the only way out is the
+        # quit URL, which the in-app "Finish & Exit Exam" button drives — so
+        # leaving SEB always goes through finish (which records the lock-out)
+        # rather than SEB's native quit, which can't notify the platform. The
+        # quit URL (Quit Link) still terminates SEB regardless of allowQuit.
+        "allowQuit": False,
         "allowPreferencesWindow": False,
         "allowReconfiguration": False,
         "allowBrowsingBackForward": False,
