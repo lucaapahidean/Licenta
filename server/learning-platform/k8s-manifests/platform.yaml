@@ -230,14 +230,6 @@ spec:
             secretKeyRef:
               name: platform-secrets
               key: FIRST_SUPERUSER_PASSWORD
-        # Embed the platform + workspace TLS certs into generated .seb configs
-        # so Safe Exam Browser (which can't click through cert warnings) trusts
-        # the self-signed HTTPS endpoints. SEB_EMBEDDED_CERT_TYPE: 2=CA cert
-        # (default), 3=Debug (most lenient, for self-signed leaf certs).
-        - name: SEB_EMBEDDED_CERT_FILE
-          value: /etc/seb-certs/platform,/etc/seb-certs/vscode
-        - name: SEB_EMBEDDED_CERT_TYPE
-          value: "2"
         readinessProbe:
           httpGet:
             path: /api/v1/utils/health-check/
@@ -251,32 +243,6 @@ spec:
           requests:
             cpu: 100m
             memory: 128Mi
-        volumeMounts:
-        # Each TLS secret is mounted as its own directory (not subPath) so a
-        # missing optional secret leaves an empty dir instead of blocking start.
-        - name: platform-tls-cert
-          mountPath: /etc/seb-certs/platform
-          readOnly: true
-        - name: vscode-tls-cert
-          mountPath: /etc/seb-certs/vscode
-          readOnly: true
-      volumes:
-      # optional: true — the backend still starts if a secret is absent (the
-      # corresponding cert is simply not embedded).
-      - name: platform-tls-cert
-        secret:
-          secretName: platform-tls
-          optional: true
-          items:
-          - key: tls.crt
-            path: platform.crt
-      - name: vscode-tls-cert
-        secret:
-          secretName: vscode-server-tls
-          optional: true
-          items:
-          - key: tls.crt
-            path: vscode.crt
 
 ---
 apiVersion: v1

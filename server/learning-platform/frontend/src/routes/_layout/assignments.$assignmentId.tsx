@@ -88,10 +88,14 @@ const apiJson = (path: string, opts?: RequestInit) =>
   })
 
 // Download the assignment's .seb config file (authenticated request → blob →
-// browser download). Opening the file launches Safe Exam Browser at this exam.
-async function downloadSebFile(assignmentId: string) {
+// browser download). `starter` fetches the freshly generated starter (for the
+// professor to load into the SEB Config Tool); the default fetches the file
+// students launch with (the professor's uploaded config when present).
+async function downloadSebFile(assignmentId: string, starter = false) {
   const r = await fetch(
-    `${OpenAPI.BASE}/api/v1/assignments/${assignmentId}/seb-file`,
+    `${OpenAPI.BASE}/api/v1/assignments/${assignmentId}/seb-file${
+      starter ? "?starter=true" : ""
+    }`,
     {
       headers: {
         Authorization: `Bearer ${localStorage.getItem("access_token")}`,
@@ -1701,6 +1705,9 @@ function AssignmentSettingsCard({
   const [editSebConfigKey, setEditSebConfigKey] = useState("")
   const [editSebBeks, setEditSebBeks] = useState("")
   const [sebDownloading, setSebDownloading] = useState(false)
+  const [sebUploaded, setSebUploaded] = useState(false)
+  const [sebUploading, setSebUploading] = useState(false)
+  const sebFileRef = useRef<HTMLInputElement>(null)
 
   // The SEB keys are not part of the public assignment payload (they would leak
   // to students). Fetch them from the professor-only endpoint when the dialog
@@ -1713,8 +1720,33 @@ function AssignmentSettingsCard({
       setEditSebRequired(cfg.seb_required ?? false)
       setEditSebConfigKey(cfg.seb_config_key ?? "")
       setEditSebBeks(cfg.seb_browser_exam_keys ?? "")
+      setSebUploaded(cfg.seb_config_uploaded ?? false)
     } catch {
       // Keep whatever defaults are already in state.
+    }
+  }
+
+  const uploadSebFile = async () => {
+    const f = sebFileRef.current?.files?.[0]
+    if (!f) {
+      showErrorToast("Choose the .seb file saved by the SEB Config Tool")
+      return
+    }
+    setSebUploading(true)
+    try {
+      const fd = new FormData()
+      fd.append("file", f)
+      await api(`/api/v1/assignments/${assignmentId}/seb-file`, {
+        method: "POST",
+        body: fd,
+      })
+      setSebUploaded(true)
+      if (sebFileRef.current) sebFileRef.current.value = ""
+      showSuccessToast("Exam config uploaded — students will launch with it")
+    } catch (e) {
+      showErrorToast((e as Error).message)
+    } finally {
+      setSebUploading(false)
     }
   }
 
@@ -2105,14 +2137,27 @@ function AssignmentSettingsCard({
 
             {editSebRequired && (
               <div className="ml-6 grid gap-4 rounded-md border border-dashed p-3">
+                <ol className="list-decimal space-y-1 pl-4 text-xs text-muted-foreground">
+                  <li>Download the starter config below.</li>
+                  <li>
+                    Open it in the SEB Config Tool and press{" "}
+                    <span className="font-medium">Save Settings</span>.
+                  </li>
+                  <li>
+                    Copy the Config Key (and/or Browser Exam Key) from the Exam
+                    tab into the fields below.
+                  </li>
+                  <li>
+                    Upload that saved .seb here so students launch with the
+                    matching file.
+                  </li>
+                </ol>
                 <p className="text-xs text-muted-foreground">
-                  Download the .seb configuration, load it into the SEB Config
-                  Tool, then copy the Config Key (and/or Browser Exam Key) here
-                  so the platform can verify students are using a correct,
-                  unmodified SEB. Leave the keys empty to fall back to a weaker
-                  user-agent check.
+                  Leave the keys empty to fall back to a weaker user-agent
+                  check. If you don't upload a saved file, students get the
+                  starter (its Config Key won't match a pasted key).
                 </p>
-                <div>
+                <div className="flex flex-wrap items-center gap-2">
                   <LoadingButton
                     type="button"
                     size="sm"
@@ -2121,7 +2166,7 @@ function AssignmentSettingsCard({
                     onClick={async () => {
                       setSebDownloading(true)
                       try {
-                        await downloadSebFile(assignmentId)
+                        await downloadSebFile(assignmentId, true)
                       } catch (e) {
                         showErrorToast((e as Error).message)
                       } finally {
@@ -2130,8 +2175,36 @@ function AssignmentSettingsCard({
                     }}
                   >
                     <Download className="mr-2 h-4 w-4" />
-                    Download .seb config
+                    Download starter (.seb)
                   </LoadingButton>
+                </div>
+                <div className="grid gap-2">
+                  <Label className="flex items-center gap-1.5">
+                    Upload saved exam config (.seb)
+                    {sebUploaded && (
+                      <span className="inline-flex items-center gap-1 text-xs text-green-600">
+                        <CheckCircle className="h-3.5 w-3.5" /> uploaded
+                      </span>
+                    )}
+                  </Label>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      ref={sebFileRef}
+                      type="file"
+                      accept=".seb"
+                      className="max-w-xs"
+                    />
+                    <LoadingButton
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      loading={sebUploading}
+                      onClick={uploadSebFile}
+                    >
+                      <Upload className="mr-2 h-4 w-4" />
+                      Upload
+                    </LoadingButton>
+                  </div>
                 </div>
                 <div className="grid gap-2">
                   <Label

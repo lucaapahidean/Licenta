@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from enum import Enum
 
 from pydantic import EmailStr
-from sqlalchemy import Column, DateTime, Text, JSON, UniqueConstraint
+from sqlalchemy import Column, DateTime, LargeBinary, Text, JSON, UniqueConstraint
 from sqlmodel import Field, Relationship, SQLModel
 
 
@@ -348,6 +348,12 @@ class Assignment(AssignmentBase, table=True):
     # assignment payload.
     seb_config_key: str | None = Field(default=None, max_length=200)
     seb_browser_exam_keys: str | None = Field(default=None, sa_column=Column(Text))
+    # The exam .seb config file the professor saved in the SEB Config Tool and
+    # uploaded back. Served to students for launch so their file's Config Key
+    # matches the key pasted above. Stored as bytes (no need to expose it).
+    seb_config_file: bytes | None = Field(
+        default=None, sa_column=Column(LargeBinary)
+    )
     status: AssignmentStatus = Field(default=AssignmentStatus.DRAFT)
     deadline: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     pipeline_config: dict | None = Field(default=None, sa_column=Column(JSON))
@@ -403,6 +409,9 @@ class SebConfigPublic(SQLModel):
     seb_required: bool = False
     seb_config_key: str | None = None
     seb_browser_exam_keys: str | None = None
+    # Whether the professor has uploaded the SEB Config Tool's saved .seb that
+    # students download for launch.
+    seb_config_uploaded: bool = False
 
 
 # ═══════════════════════════════════════════════════════════════

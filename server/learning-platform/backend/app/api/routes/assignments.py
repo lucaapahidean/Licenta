@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Form, HTTPException, Response
+from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
 from sqlmodel import col, func, select
 
 from app.api.deps import CurrentUser, ProfessorUser, SessionDep
@@ -272,6 +272,7 @@ def get_seb_config(
         seb_required=a.seb_required,
         seb_config_key=a.seb_config_key,
         seb_browser_exam_keys=a.seb_browser_exam_keys,
+        seb_config_uploaded=a.seb_config_file is not None,
     )
 
 
@@ -280,16 +281,24 @@ def download_seb_file(
     session: SessionDep,
     current_user: CurrentUser,
     assignment_id: uuid.UUID,
+    starter: bool = False,
 ) -> Any:
-    """Download an unencrypted .seb config file that launches SEB pointed at
-    this assignment. Professors load it into the SEB Config Tool to read the
-    Config/Browser Exam keys; students open it to start the exam in SEB."""
+    """Download a .seb config to launch SEB for this assignment.
+
+    Default: the file students use to launch — the professor's uploaded SEB
+    Config Tool file when present (so its Config Key matches the pasted key),
+    otherwise the generated starter. ``?starter=true`` always returns the
+    freshly generated starter the professor loads into the SEB Config Tool.
+    """
     a = session.get(Assignment, assignment_id)
     if not a:
         raise HTTPException(status_code=404, detail="Assignment not found")
     _assert_can_view(session, current_user, a)
 
-    data = seb.generate_seb_file(a)
+    if not starter and a.seb_config_file:
+        data = a.seb_config_file
+    else:
+        data = seb.generate_seb_file(a)
     filename = f"assignment-{a.id}.seb"
     return Response(
         content=data,
@@ -298,6 +307,32 @@ def download_seb_file(
             "Content-Disposition": f'attachment; filename="{filename}"',
         },
     )
+
+
+@router.post("/{assignment_id}/seb-file", response_model=Message)
+async def upload_seb_file(
+    session: SessionDep,
+    current_user: ProfessorUser,
+    assignment_id: uuid.UUID,
+    file: UploadFile = File(...),
+) -> Any:
+    """Professor uploads the .seb saved by the SEB Config Tool. Students then
+    download this exact file to launch, so its Config Key matches the key the
+    professor pasted into the assignment."""
+    a = session.get(Assignment, assignment_id)
+    if not a:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    _check_course_ownership(session, current_user, a.course_id)
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Empty file")
+    if len(content) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File too large")
+    a.seb_config_file = content
+    session.add(a)
+    session.commit()
+    return Message(message="SEB config uploaded")
 
 
 # ── Finish assignment (student exam lock-out) ─────────────────
