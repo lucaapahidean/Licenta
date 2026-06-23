@@ -35,10 +35,12 @@ type FormData = z.infer<typeof formSchema>
 export const Route = createFileRoute("/login")({
   component: Login,
   // Preserve the ?redirect=<path> set by the auth guard so it survives to the
-  // login form (and isn't stripped as an unknown search param).
-  validateSearch: (search: Record<string, unknown>) => ({
-    redirect: typeof search.redirect === "string" ? search.redirect : undefined,
-  }),
+  // login form (and isn't stripped as an unknown search param). The key is
+  // optional so other `to: "/login"` navigations don't have to pass a search.
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { redirect?: string } =>
+    typeof search.redirect === "string" ? { redirect: search.redirect } : {},
   beforeLoad: async () => {
     if (isLoggedIn()) {
       throw redirect({
