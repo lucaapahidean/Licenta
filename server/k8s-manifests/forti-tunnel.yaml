@@ -1,0 +1,47 @@
+# Publishes the FortiVPN + keep-alive SSH tunnel (running as systemd services on
+# k8s-cp, listening on 10.10.10.10:8003) to in-cluster pods as a stable name:
+#
+#     forti-tunnel.default.svc.cluster.local:8003   (or forti-tunnel:8003)
+#
+# The Service has NO selector, so kube-proxy uses the EndpointSlice below
+# verbatim. Pods -> ClusterIP:8003 -> DNAT -> 10.10.10.10:8003 (k8s-cp), where
+# autossh forwards to 10.13.0.101:localhost:8003 over the VPN.
+#
+# East-west TCP between nodes on the fixed IPs is already allowed by the default
+# security group (openstack-setup.md §1.3), so worker pods can reach k8s-cp:8003.
+#
+# Apply:  kubectl apply -f forti-tunnel.yaml
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: forti-tunnel
+  namespace: default
+  labels:
+    app: forti-tunnel
+spec:
+  type: ClusterIP
+  ports:
+    - name: app
+      port: 8003
+      targetPort: 8003
+      protocol: TCP
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: forti-tunnel
+  namespace: default
+  labels:
+    # Links this manually-managed slice to the Service above.
+    kubernetes.io/service-name: forti-tunnel
+addressType: IPv4
+ports:
+  - name: app          # must match the Service port name
+    port: 8003
+    protocol: TCP
+endpoints:
+  - addresses:
+      - 10.10.10.10    # k8s-cp fixed IP, where the SSH listener binds
+    conditions:
+      ready: true
