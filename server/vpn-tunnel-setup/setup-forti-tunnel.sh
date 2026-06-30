@@ -143,17 +143,29 @@ EOF
 sudo chmod 600 /etc/openfortivpn/forti.conf
 
 # ----------------------------------------------------------------------------
-say "5/8  pppd ip-up hook: route ONLY ${ROUTE_TARGET} over the tunnel"
+say "5/8  pppd ip-up hook: pin the gateway + route ${ROUTE_TARGET} over the tunnel"
 # ----------------------------------------------------------------------------
-# Fedora's ppp package runs /etc/ppp/ip-up.local when a ppp link comes up.
-# $1 = interface (ppp0, ...). We add a single /32 so SSH to ${SSH_HOST} goes
-# over the VPN while everything else keeps using the node's normal routes.
+# Fedora's ppp package runs /etc/ppp/ip-up.local when a ppp link comes up
+# ($1 = interface, e.g. ppp0). We add exactly two routes, NEITHER of which is
+# a default route, so this can never cut the node off:
+#
+#   1) GATEWAY PIN — ${FORTI_HOST}/32 out the PHYSICAL NIC. This is essential.
+#      When ppp0 comes up its peer is the gateway's public IP, which makes the
+#      kernel want to route gateway traffic via ppp0. openfortivpn normally
+#      pins the gateway to the real NIC itself, but set-routes=0 (our default-
+#      route safety) suppresses that — so the outer SSL connection loops back
+#      into the tunnel and the data plane black-holes. We re-add the pin here.
+#   2) TARGET ROUTE — ${ROUTE_TARGET} via ppp0, so only the one host we need
+#      goes over the VPN; everything else keeps the node's normal routes.
 sudo tee /etc/ppp/ip-up.local >/dev/null <<EOF
 #!/bin/sh
-# Managed by setup-forti-tunnel.sh — route only the FortiVPN target over ppp.
-case "\$1" in
-  ppp*) ip route replace ${ROUTE_TARGET} dev "\$1" ;;
-esac
+# Managed by setup-forti-tunnel.sh. Two routes, never the default route.
+case "\$1" in ppp*) ;; *) exit 0 ;; esac
+# physical default gateway/iface (ignore any ppp default route)
+PGW=\$(ip route list exact 0.0.0.0/0 | grep -v ' dev ppp' | awk '{print \$3; exit}')
+PDEV=\$(ip route list exact 0.0.0.0/0 | grep -v ' dev ppp' | awk '{print \$5; exit}')
+[ -n "\$PGW" ] && ip route replace ${FORTI_HOST}/32 via "\$PGW" dev "\$PDEV"
+ip route replace ${ROUTE_TARGET} dev "\$1"
 EOF
 sudo chmod 755 /etc/ppp/ip-up.local
 

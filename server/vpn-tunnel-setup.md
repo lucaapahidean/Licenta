@@ -34,7 +34,32 @@ nodes, and the worker nodes never need PPP, a VPN client, or any special config.
 |---|---|
 | **Fedora kernel "has no PPP"** | `openfortivpn` needs the kernel `ppp_generic` module — there is no userspace-only mode, and a *container* can't have PPP if the host kernel doesn't (shared kernel). On Fedora the modules just aren't installed by default: they ship in **`kernel-modules-extra`**. Install it, `modprobe ppp_generic`, done. |
 | **Idle SSH connections die** | SSH keepalives (`ServerAliveInterval=30`, `ServerAliveCountMax=3`) + `autossh` auto-reconnect + `ExitOnForwardFailure=yes` so a *silently* half-dead forward is detected and rebuilt, not just a fully-dropped TCP session. |
-| **Safe for the cluster** | The VPN is configured `set-routes=0` / `set-dns=0` so the FortiGate can't rewrite the node's default route or DNS (a full-tunnel push would blackhole the API server and Flannel). Exactly one `/32` host route (`10.13.0.101`) is added over `ppp0` by a pppd `ip-up` hook. |
+| **Safe for the cluster** | The VPN is configured `set-routes=0` / `set-dns=0` so the FortiGate can't rewrite the node's default route or DNS (a full-tunnel push would blackhole the API server and Flannel). The pppd `ip-up` hook then adds exactly two host routes, never a default route: a **gateway pin** and the **target route** (see below). |
+
+### The gateway-pin gotcha (important)
+
+`set-routes=0` keeps the VPN from hijacking the node's default route — but it
+*also* suppresses the protective host route openfortivpn normally installs for
+the gateway itself. Without that, when `ppp0` comes up (its peer is the
+gateway's public IP `213.177.4.166`), the kernel starts routing the **outer SSL
+connection back into the tunnel** — a loop that silently black-holes the data
+plane (tunnel shows "up", but `ping`/`ssh` to `10.13.0.101` time out one-way).
+
+The fix, applied automatically by the `ip-up` hook, is to **pin the gateway to
+the physical NIC**:
+
+```
+ip route replace 213.177.4.166/32 via <physical-default-gw> dev <physical-nic>
+ip route replace 10.13.0.101/32   dev ppp0
+```
+
+Both are host routes; neither touches the default route, so this stays safe for
+the control plane. You can confirm a healthy tunnel with:
+
+```
+ip route get 213.177.4.166   # must be "dev ens3" (physical), NOT "dev ppp0"
+ip route get 10.13.0.101     # must be "dev ppp0"
+```
 
 ---
 
@@ -201,7 +226,8 @@ Then point the EndpointSlice in `k8s-manifests/forti-tunnel.yaml` at
 |---|---|
 | `set-routes = 0` | FortiGate cannot install routes — most importantly cannot replace the **default** route. Without this a full-tunnel profile silently cuts the node off from the API server / internet. |
 | `set-dns = 0` | FortiGate cannot overwrite `/etc/resolv.conf`; cluster DNS (CoreDNS forwarding to 8.8.8.8, per openstack-setup §5.2) keeps working. |
-| `ip route replace 10.13.0.101/32 dev ppp0` | The *only* traffic sent over the VPN. Everything else uses the node's normal path. |
+| `ip route replace 213.177.4.166/32 via <gw> dev ens3` | **Gateway pin.** Keeps openfortivpn's own SSL connection on the physical NIC so it doesn't loop into `ppp0`. Without it the tunnel comes up but passes no traffic. |
+| `ip route replace 10.13.0.101/32 dev ppp0` | The *only* internal traffic sent over the VPN. Everything else uses the node's normal path. |
 | `ServerAliveInterval=30` / `ServerAliveCountMax=3` | Detects an idle-killed SSH session in ~90s and forces a reconnect — fixes "the tunnel breaks if unused". |
 | `ExitOnForwardFailure=yes` | If the forward can't be (re)established, ssh exits so autossh restarts it, instead of sitting on a dead connection. |
 | `AUTOSSH_GATETIME=0` | autossh keeps retrying even when the first connection fails fast (e.g. while the VPN is still settling after a reboot). |
