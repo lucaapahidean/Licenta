@@ -11,8 +11,8 @@
 #      cluster that is the `forti-tunnel` ClusterIP Service (→ EndpointSlice →
 #      the ssh -L listener on k8s-cp 10.10.10.10:8003 → VPN → 10.13.0.101's
 #      127.0.0.1:8003). Pods MUST use the Service DNS below, NOT 10.13.0.101
-#      directly (that is only reachable from k8s-cp). See setup.md §4.1 and
-#      ../../ai-learning/GEMMA.md.
+#      directly (that is only reachable from k8s-cp). See vpn-tunnel-setup.md,
+#      ai-learning-setup.md, and ../../ai-learning/GEMMA.md.
 #   2. Create the secret holding the OpenAI key (used for FIM proxy + PDF
 #      embeddings) before applying this manifest:
 #        kubectl create secret generic adk-agents-secrets \
