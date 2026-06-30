@@ -7,9 +7,12 @@
 # (agents/Dockerfile) — see ../build-adk-agents.sh.
 #
 # PREREQUISITES (operator):
-#   1. The cluster must be able to route to the Gemma vLLM endpoint
-#      (GEMMA_API_BASE, e.g. http://10.13.0.101:8003/v1) — via the host's VPN or
-#      a tunnel. See ../../ai-learning/GEMMA.md.
+#   1. The cluster must be able to route to the Gemma vLLM endpoint. In this
+#      cluster that is the `forti-tunnel` ClusterIP Service (→ EndpointSlice →
+#      the ssh -L listener on k8s-cp 10.10.10.10:8003 → VPN → 10.13.0.101's
+#      127.0.0.1:8003). Pods MUST use the Service DNS below, NOT 10.13.0.101
+#      directly (that is only reachable from k8s-cp). See setup.md §4.1 and
+#      ../../ai-learning/GEMMA.md.
 #   2. Create the secret holding the OpenAI key (used for FIM proxy + PDF
 #      embeddings) before applying this manifest:
 #        kubectl create secret generic adk-agents-secrets \
@@ -20,9 +23,11 @@ kind: ConfigMap
 metadata:
   name: adk-agents-config
 data:
-  # Gemma 4 vLLM endpoint (OpenAI-compatible). Set to wherever the cluster can
-  # reach the GPU node from GEMMA.md.
-  GEMMA_API_BASE: "http://10.13.0.101:8003/v1"
+  # Gemma 4 vLLM endpoint (OpenAI-compatible), reached in-cluster via the
+  # forti-tunnel Service (ClusterIP → k8s-cp 10.10.10.10:8003 ssh -L → VPN →
+  # 10.13.0.101 127.0.0.1:8003). Do NOT use 10.13.0.101 here — it is not
+  # routable from a worker pod.
+  GEMMA_API_BASE: "http://forti-tunnel.default.svc.cluster.local:8003/v1"
   GEMMA_MODEL: "openai/google/gemma-4-31B-it"
   GEMMA_ENABLE_THINKING: "false"
   PLANNER_STRUCTURED_OUTPUT: "false"
