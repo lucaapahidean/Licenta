@@ -125,6 +125,45 @@ kubectl set env deploy/platform-backend \
 
 ---
 
+## How traffic actually flows
+
+The real service is bound to `10.13.0.101`'s **own loopback** (`127.0.0.1:8003`),
+which is why a plain route isn't enough — you need the `ssh -L` to land on that
+host and connect to its localhost. Three things listen/route:
+
+| Where | What | Seen via |
+|---|---|---|
+| `10.13.0.101` | the service on `127.0.0.1:8003` | — |
+| `k8s-cp` | `ssh -L` listener on `10.10.10.10:8003` | `ss -tlnp \| grep :8003` |
+| cluster | `Service forti-tunnel` (ClusterIP) → EndpointSlice → `10.10.10.10:8003` | `kubectl get svc,endpointslice forti-tunnel` |
+
+**From a pod (on any worker):**
+
+```
+pod ──> forti-tunnel ClusterIP:8003
+   (1) CoreDNS: forti-tunnel.default.svc → ClusterIP
+   (2) kube-proxy on the worker DNATs ClusterIP:8003 → 10.10.10.10:8003 (+ masquerade)
+   (3) node net 10.10.10.0/24 ─> k8s-cp:10.10.10.10:8003  (ssh -L listener)
+   (4) ssh forwards over the SSH connection ─(ppp0/VPN)─> sshd@10.13.0.101 ─> 127.0.0.1:8003
+```
+
+**From the `k8s-cp` host itself:** just connect to **`10.10.10.10:8003`** (its own
+fixed IP) — that *is* the listener. Note it's bound to `10.10.10.10`, **not**
+`0.0.0.0`, so `localhost:8003` on `k8s-cp` will not work; use `10.10.10.10:8003`
+(or the Service ClusterIP/DNS, since kube-proxy runs on the control plane too).
+
+**Three nested tunnels** wrap the stream on the way out — this is why the
+gateway pin is load-bearing:
+
+```
+[ 8003 TCP stream ]
+  └ inside an SSH channel            (ssh -L → 10.13.0.101:22, routed via ppp0)
+      └ inside the PPP-over-TLS VPN  (ppp0 → encrypted to 213.177.4.166:4443)
+          └ out ens3 to the internet (this layer MUST stay on ens3, not ppp0)
+```
+
+---
+
 ## 2. SSH-key auth (recommended hardening)
 
 The default stores the password root-only in `/etc/openfortivpn/ssh.pass`
