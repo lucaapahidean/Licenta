@@ -41,7 +41,8 @@ REMOTE_TARGET="${REMOTE_TARGET:-localhost}"   # where -L forwards to ON SSH_HOST
 FWD_PORT="${FWD_PORT:-8003}"
 
 LISTEN_ADDR="${LISTEN_ADDR:-10.10.10.10}"     # k8s-cp fixed IP (cluster-facing)
-ROUTE_TARGET="${ROUTE_TARGET:-${SSH_HOST}/32}"# the ONLY route we push over ppp0
+# ROUTE_TARGET is the ONLY route we push over ppp0 (everything else stays local).
+ROUTE_TARGET="${ROUTE_TARGET:-${SSH_HOST}/32}"
 
 AUTH="${AUTH:-password}"                       # password | key
 KEY_FILE="/root/.ssh/forti_tunnel"
@@ -61,14 +62,34 @@ sudo dnf install -y kernel-modules-extra openfortivpn autossh sshpass \
 say "2/8  Enable the kernel PPP module (required by openfortivpn)"
 # ----------------------------------------------------------------------------
 echo ppp_generic | sudo tee /etc/modules-load.d/ppp.conf >/dev/null
-if ! sudo modprobe ppp_generic; then
+if ! sudo modprobe ppp_generic 2>/dev/null; then
+  running="$(uname -r)"
+  # kernel-modules-extra is version-locked to a kernel. If the module exists for
+  # a DIFFERENT installed kernel than the one we're booted on, the fix is just a
+  # reboot onto that kernel — not a reinstall (the running kernel's -extra may no
+  # longer even be in the repos).
+  newest_with_mod="$(find /lib/modules -name 'ppp_generic*' 2>/dev/null \
+                     | awk -F/ '{print $4}' | sort -V | tail -1)"
+  if [ -n "${newest_with_mod}" ] && [ "${newest_with_mod}" != "${running}" ]; then
+    cat >&2 <<EOF
+
+ERROR: ppp_generic is not available for the RUNNING kernel (${running}), but it
+IS installed for ${newest_with_mod}. You are booted on an older kernel.
+
+Fix — boot the newest installed kernel, then re-run this script:
+    sudo grubby --set-default /boot/vmlinuz-${newest_with_mod}
+    sudo reboot
+EOF
+    exit 1
+  fi
   cat >&2 <<'EOF'
 
 ERROR: ppp_generic could not be loaded even after installing kernel-modules-extra.
 
   * Confirm the package matches the running kernel:
         rpm -q kernel-core kernel-modules-extra ; uname -r
-    If they differ, `sudo dnf install kernel-modules-extra-$(uname -r)` then reboot.
+    If they differ, reboot onto the newest kernel (grubby --set-default + reboot),
+    or `sudo dnf install kernel-modules-extra-$(uname -r)` then reboot.
   * Confirm the module file exists:
         find /lib/modules/$(uname -r) -name 'ppp_generic*'
 

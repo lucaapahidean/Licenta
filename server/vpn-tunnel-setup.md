@@ -40,6 +40,21 @@ nodes, and the worker nodes never need PPP, a VPN client, or any special config.
 
 ## 1. One command (on `k8s-cp`)
 
+> **Boot the newest kernel first.** `kernel-modules-extra` (which carries
+> `ppp_generic`) is version-locked to a specific kernel, and the package for an
+> older, superseded kernel is no longer in the repos. If `uname -r` is older
+> than the newest `/lib/modules/*` you have installed, reboot onto the newest
+> one before running the script:
+>
+> ```bash
+> ls /lib/modules ; uname -r          # compare: are you on the newest?
+> sudo grubby --set-default /boot/vmlinuz-$(ls -1 /lib/modules | sort -V | tail -1)
+> sudo reboot
+> ```
+>
+> (The script detects this exact mismatch and tells you to reboot rather than
+> failing cryptically.)
+
 ```bash
 cd ~/Licenta/server/vpn-tunnel-setup
 
