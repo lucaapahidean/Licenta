@@ -183,6 +183,7 @@ velero install \
   --image docker.io/velero/velero:v1.17.0 \
   --plugins docker.io/velero/velero-plugin-for-aws:v1.13.0 \
   --bucket velero \
+  --prefix velero \
   --secret-file ./credentials-velero \
   --use-volume-snapshots=false \
   --use-node-agent \
@@ -190,6 +191,19 @@ velero install \
   --default-volumes-to-fs-backup \
   --backup-location-config region=us-east-1,s3ForcePathStyle=true,s3Url=http://minio.minio.svc:9000
 ```
+
+> `--prefix velero` scopes Velero to the `velero/` key prefix **inside** the
+> `velero` bucket (so its objects live under `s3://velero/velero/...`). This is
+> deliberate: the §7 application-level dump CronJobs write to `dumps/` at the
+> root of the same bucket, and Velero validates its location by listing the
+> bucket's top-level directories against a fixed allow-list (`backups`,
+> `restores`, `kopia`, `restic`, `metadata`, `plugins`). Without the prefix,
+> Velero sees the sibling `dumps/` directory, rejects it as an *"invalid
+> top-level directory"*, and marks the BackupStorageLocation `Unavailable` —
+> which fails every scheduled backup with `FailedValidation`. The prefix moves
+> Velero's allow-listed dirs under `velero/`, so `dumps/` is no longer at the
+> root Velero inspects. The off-cluster mirror still syncs the whole bucket, so
+> both `velero/` and `dumps/` reach S3.
 
 > The `--image` and `--plugins` flags carry fully-qualified registry
 > references (`docker.io/...`). On Fedora-hosted clusters CRI-O enforces
@@ -262,7 +276,8 @@ kubectl -n minio wait --for=condition=complete --timeout=120s job/minio-list-vel
 kubectl -n minio logs job/minio-list-velero
 ```
 
-You should see `backups/initial-verify/...` and `kopia/...` keys.
+You should see `velero/backups/initial-verify/...` and `velero/kopia/...` keys
+(everything Velero writes is under the `velero/` prefix from §4.2).
 
 ---
 
@@ -456,7 +471,7 @@ trust-store steps there.
 
 ```bash
 kubectl -n velero patch backupstoragelocation default --type=merge \
-  -p '{"spec":{"objectStorage":{"bucket":"velero"},"config":{"publicUrl":"https://minio.k8s.local"}}}'
+  -p '{"spec":{"objectStorage":{"bucket":"velero","prefix":"velero"},"config":{"publicUrl":"https://minio.k8s.local"}}}'
 
 # Confirm
 kubectl -n velero get backupstoragelocation default \
@@ -774,6 +789,7 @@ directly at the S3 bucket.
      --image docker.io/velero/velero:v1.17.0 \
      --plugins docker.io/velero/velero-plugin-for-aws:v1.13.0 \
      --bucket "${BUCKET}" \
+     --prefix velero \
      --secret-file /tmp/credentials-velero-s3 \
      --use-volume-snapshots=false \
      --use-node-agent \
@@ -884,6 +900,7 @@ a self-reference.
 | Symptom                                                                          | Fix                                                                                                                              |
 |----------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------|
 | `velero backup-location get` shows `PHASE: Unavailable`                          | MinIO is down or unreachable from the velero pod. `kubectl -n minio get pods` and `kubectl -n velero logs deploy/velero`.        |
+| BSL `Unavailable`, velero log says `Backup store contains invalid top-level directories: [dumps]`, all scheduled backups are `FailedValidation` | Velero is pointed at the bucket root instead of the `velero/` prefix, so it trips over the §7 `dumps/` directory. Confirm the prefix is set: `kubectl -n velero get bsl default -o jsonpath='{.spec.objectStorage.prefix}'` should print `velero`. If empty, you installed before this fix — `kubectl -n velero patch backupstoragelocation default --type=merge -p '{"spec":{"objectStorage":{"bucket":"velero","prefix":"velero"}}}'`. The location re-validates to `Available` within ~1 min. Pre-fix Velero objects sitting at the bucket root (`backups/`, `kopia/`) fall outside the new prefix and are abandoned — they only held manifests; the real data is the untouched `dumps/`. |
 | Backup status is `PartiallyFailed`                                               | `velero backup describe <name> --details` and `velero backup logs <name>`. Usual cause is a PV whose pod was missing when the snapshot ran. |
 | Restore lands a PVC but the pod stays Pending                                    | The PV's `nodeAffinity` may not match any current node (local-path stamps the original hostname). Edit the PV or delete it and let the restore recreate it on the new cluster. |
 | `mc` complains "Access Denied" creating the bucket                               | The `MINIO_ROOT_PASSWORD` env var didn't reach the pod. `kubectl -n minio describe pod -l app=minio` and confirm `envFrom: minio-root` is wired up. |
