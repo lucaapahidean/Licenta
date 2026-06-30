@@ -103,6 +103,7 @@ async def create_instance(
     vm_assignment_id = None
     internet_allowed = True
     shared_dir_allowed = True
+    ai_tutor_enabled = False
     if assignment_id:
         from app.models import Assignment, AssignmentCompletion, AssignmentStatus
         from sqlmodel import select
@@ -144,6 +145,7 @@ async def create_instance(
                 vm_assignment_id = assignment.vm_assignment_id
                 internet_allowed = assignment.internet_allowed
                 shared_dir_allowed = assignment.shared_dir_allowed
+                ai_tutor_enabled = assignment.ai_tutor_enabled
         except (ValueError, AttributeError):
             pass  # invalid UUID or no vm_assignment_id — skip restore
 
@@ -155,6 +157,8 @@ async def create_instance(
             assignment_id=vm_assignment_id,
             internet_allowed=internet_allowed,
             shared_dir=shared_dir_allowed,
+            ai_tutor=ai_tutor_enabled,
+            course_scope=vm_assignment_id,
         )
     except VSCodeManagerError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)

@@ -1709,6 +1709,40 @@ function AssignmentSettingsCard({
   const [sebUploading, setSebUploading] = useState(false)
   const sebFileRef = useRef<HTMLInputElement>(null)
 
+  const [editAiTutorEnabled, setEditAiTutorEnabled] = useState(
+    assignment.ai_tutor_enabled ?? false,
+  )
+  const [courseUploaded, setCourseUploaded] = useState(
+    assignment.course_materials_uploaded ?? false,
+  )
+  const [courseUploading, setCourseUploading] = useState(false)
+  const courseFileRef = useRef<HTMLInputElement>(null)
+
+  const uploadCourseMaterials = async () => {
+    const f = courseFileRef.current?.files?.[0]
+    if (!f) {
+      showErrorToast("Choose a .zip/.tar.gz of course PDFs (or a single .pdf)")
+      return
+    }
+    setCourseUploading(true)
+    try {
+      const fd = new FormData()
+      fd.append("file", f)
+      const res = await api(
+        `/api/v1/assignments/${assignmentId}/course-materials`,
+        { method: "POST", body: fd },
+      )
+      setCourseUploaded(true)
+      if (courseFileRef.current) courseFileRef.current.value = ""
+      showSuccessToast(res?.message || "Course materials indexed")
+      qc.invalidateQueries({ queryKey: ["assignment", assignmentId] })
+    } catch (e) {
+      showErrorToast((e as Error).message)
+    } finally {
+      setCourseUploading(false)
+    }
+  }
+
   // The SEB keys are not part of the public assignment payload (they would leak
   // to students). Fetch them from the professor-only endpoint when the dialog
   // opens so the fields pre-fill with whatever was saved.
@@ -1796,6 +1830,7 @@ function AssignmentSettingsCard({
           deadline: editDeadline ? new Date(editDeadline).toISOString() : null,
           internet_allowed: editInternetAllowed,
           shared_dir_allowed: editSharedDirAllowed,
+          ai_tutor_enabled: editAiTutorEnabled,
           seb_required: editSebRequired,
           seb_config_key: editSebConfigKey.trim() || null,
           seb_browser_exam_keys: editSebBeks.trim() || null,
@@ -1854,6 +1889,8 @@ function AssignmentSettingsCard({
                 setEditInternetAllowed(assignment.internet_allowed ?? true)
                 setEditSharedDirAllowed(assignment.shared_dir_allowed ?? true)
                 setEditSebRequired(assignment.seb_required ?? false)
+                setEditAiTutorEnabled(assignment.ai_tutor_enabled ?? false)
+                setCourseUploaded(assignment.course_materials_uploaded ?? false)
                 void loadSebKeys()
                 setImageSearch("")
                 setEditOpen(true)
@@ -1969,6 +2006,30 @@ function AssignmentSettingsCard({
                   </span>
                 ) : (
                   <span className="text-muted-foreground">Not uploaded</span>
+                )}
+              </p>
+            </div>
+            <div>
+              <span className="text-sm text-muted-foreground inline-flex items-center gap-1.5">
+                AI Tutor
+                <InfoTooltip>
+                  When enabled, student workspaces for this assignment get the
+                  ai-learning Socratic tutor extension (Gemma-backed), grounded
+                  in the course materials uploaded below.
+                </InfoTooltip>
+              </span>
+              <p className="text-sm font-medium mt-0.5">
+                {assignment.ai_tutor_enabled ? (
+                  <span className="inline-flex items-center gap-1 text-green-600">
+                    Enabled
+                    {assignment.course_materials_uploaded && (
+                      <span className="text-muted-foreground font-normal ml-1">
+                        (materials indexed)
+                      </span>
+                    )}
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">Disabled</span>
                 )}
               </p>
             </div>
@@ -2129,6 +2190,70 @@ function AssignmentSettingsCard({
                 </Label>
               </div>
             </div>
+
+            {/* AI Tutor */}
+            <div className="flex items-start gap-2">
+              <Checkbox
+                id="edit-ai-tutor"
+                checked={editAiTutorEnabled}
+                onCheckedChange={(v) => setEditAiTutorEnabled(v === true)}
+                className="mt-0.5"
+              />
+              <div className="grid gap-1 leading-none">
+                <Label
+                  htmlFor="edit-ai-tutor"
+                  className="flex items-center gap-1.5"
+                >
+                  Enable AI tutor
+                  <InfoTooltip>
+                    When enabled, student workspaces for this assignment install
+                    the ai-learning Socratic tutor extension (Gemma-backed
+                    variants + provocations + feedback). Its feedback is grounded
+                    in the course materials you upload below. Takes effect for
+                    workspaces launched after the change.
+                  </InfoTooltip>
+                </Label>
+              </div>
+            </div>
+
+            {editAiTutorEnabled && (
+              <div className="ml-6 grid gap-3 rounded-md border border-dashed p-3">
+                <p className="text-xs text-muted-foreground">
+                  Upload the course materials (a .zip / .tar.gz of PDFs, or a
+                  single .pdf) the tutor's feedback agent should cite for this
+                  assignment. Re-uploading replaces the previous corpus. Optional
+                  — without it the tutor still works but cites only web sources.
+                </p>
+                <div className="grid gap-2">
+                  <Label className="flex items-center gap-1.5">
+                    Course materials (PDF archive)
+                    {courseUploaded && (
+                      <span className="inline-flex items-center gap-1 text-xs text-green-600">
+                        <CheckCircle className="h-3.5 w-3.5" /> indexed
+                      </span>
+                    )}
+                  </Label>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      ref={courseFileRef}
+                      type="file"
+                      accept=".zip,.tar.gz,.tgz,.tar,.pdf"
+                      className="max-w-xs"
+                    />
+                    <LoadingButton
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      loading={courseUploading}
+                      onClick={uploadCourseMaterials}
+                    >
+                      <Upload className="mr-2 h-4 w-4" />
+                      Upload
+                    </LoadingButton>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Safe Exam Browser */}
             <div className="flex items-start gap-2">

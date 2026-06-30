@@ -132,6 +132,97 @@ FIREWALL_IMAGE = f"{EXTERNAL_REGISTRY}/pod-firewall:latest"
 # submission tarballs for review pods.
 EVALUATIONS_BASE = os.environ.get("EVALUATIONS_PATH", "/data/evaluations")
 
+# AI Learning tutor integration. When an assignment enables the tutor, the
+# workspace pod downloads + installs the ai-learning extension from the ADK
+# agents service (in-cluster, so it works even when internet egress is denied)
+# and is configured to reach the agents there. The FIM code-fill is proxied
+# through the same service so the OpenAI key never enters the student pod.
+ADK_AGENTS_URL = os.environ.get(
+    "ADK_AGENTS_URL", "http://adk-agents-service.default.svc.cluster.local:80"
+).rstrip("/")
+AI_LEARNING_MODEL = os.environ.get("AI_LEARNING_MODEL", "gpt-4.1-mini")
+AI_LEARNING_FIM_BASE = os.environ.get(
+    "AI_LEARNING_FIM_BASE", f"{ADK_AGENTS_URL}/openai/v1"
+)
+
+
+def build_ai_learning_init_block(course_scope: str) -> str:
+    """Bash injected into a workspace pod's init.sh (before the extensions.json
+    step) to install + configure the ai-learning tutor extension at launch.
+
+    Downloads the VSIX from the in-cluster ADK agents service, unpacks it into
+    the extensions dir (same layout the image build uses), and merges the
+    `aiLearning.*` machine settings without clobbering the image's own settings.
+    Values are substituted via placeholders to avoid brace conflicts with the
+    surrounding f-string and the embedded Python heredoc.
+    """
+    # The whole block runs in a `set +e` subshell so an install hiccup (VSIX
+    # fetch, unzip, settings merge) can NEVER abort the surrounding `set -e`
+    # init.sh and leave the student without a workspace.
+    template = r'''
+# ── AI Learning tutor extension (per-assignment) ──────────────────────────
+( set +e
+echo "Installing ai-learning tutor extension..."
+AIL_ADK_URL="__AIL_ADK_URL__"
+AIL_FIM_BASE="__AIL_FIM_BASE__"
+AIL_MODEL="__AIL_MODEL__"
+AIL_SCOPE="__AIL_SCOPE__"
+EXT_BASE="/root/.vscode-server/extensions"
+mkdir -p "$EXT_BASE"
+if command -v unzip >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 && \
+   curl -fsSL "$AIL_ADK_URL/extension/ai-learning.vsix" -o /tmp/ai-learning.vsix; then
+    rm -rf /tmp/ail-staging && mkdir -p /tmp/ail-staging
+    if unzip -q /tmp/ai-learning.vsix -d /tmp/ail-staging; then
+        AIL_VER=$(python3 -c "import json;print(json.load(open('/tmp/ail-staging/extension/package.json'))['version'])" 2>/dev/null || echo "0.0.1")
+        AIL_TARGET="$EXT_BASE/ai-learning.ai-learning-$AIL_VER"
+        rm -rf "$AIL_TARGET" && mkdir -p "$AIL_TARGET"
+        cp -r /tmp/ail-staging/extension/* "$AIL_TARGET/"
+        rm -rf /tmp/ai-learning.vsix /tmp/ail-staging
+        echo "  installed ai-learning v$AIL_VER"
+
+        # Dummy OPENAI_API_KEY file the extension reads — the real key lives only
+        # in the ADK agents service, which proxies the FIM call. The OpenAI SDK
+        # just needs a non-empty key locally.
+        mkdir -p /root/.ai-learning
+        echo "OPENAI_API_KEY=platform-proxy" > /root/.ai-learning/.env
+
+        # Merge aiLearning.* into the machine settings (keep the image's settings).
+        mkdir -p /root/.vscode-server/data/Machine
+        AIL_ADK_URL="$AIL_ADK_URL" AIL_FIM_BASE="$AIL_FIM_BASE" AIL_MODEL="$AIL_MODEL" AIL_SCOPE="$AIL_SCOPE" python3 - <<'PYEOF'
+import json, os
+p = "/root/.vscode-server/data/Machine/settings.json"
+try:
+    with open(p) as f:
+        settings = json.load(f)
+    if not isinstance(settings, dict):
+        settings = {}
+except Exception:
+    settings = {}
+settings["aiLearning.adkUrl"] = os.environ["AIL_ADK_URL"]
+settings["aiLearning.baseUrl"] = os.environ["AIL_FIM_BASE"]
+settings["aiLearning.model"] = os.environ["AIL_MODEL"]
+settings["aiLearning.courseScope"] = os.environ["AIL_SCOPE"]
+settings["aiLearning.envFile"] = "/root/.ai-learning/.env"
+with open(p, "w") as f:
+    json.dump(settings, f, indent=2)
+print("  aiLearning settings written")
+PYEOF
+    else
+        echo "  WARNING: ai-learning VSIX unzip failed"
+    fi
+else
+    echo "  WARNING: ai-learning install skipped (need unzip+python3; VSIX fetch from $AIL_ADK_URL may have failed)"
+fi
+) || echo "ai-learning tutor install encountered a non-fatal error"
+'''
+    return (
+        template
+        .replace("__AIL_ADK_URL__", ADK_AGENTS_URL)
+        .replace("__AIL_FIM_BASE__", AI_LEARNING_FIM_BASE)
+        .replace("__AIL_MODEL__", AI_LEARNING_MODEL)
+        .replace("__AIL_SCOPE__", course_scope or "")
+    )
+
 # Models
 class VSCodeServerResponse(BaseModel):
     instance_id: str
@@ -427,6 +518,8 @@ def _provision_instance(
     strategy: Optional[str] = None,
     termination_grace: Optional[int] = None,
     shared_dir: bool = True,
+    ai_tutor: bool = False,
+    course_scope: Optional[str] = None,
 ) -> "VSCodeServerResponse":
     """Provision a VS Code Server instance (Deployment + Service + Ingress).
 
@@ -474,6 +567,9 @@ def _provision_instance(
         'rm -rf /workspace/* /workspace/.[!.]* 2>/dev/null || true'
         if clean_workspace else "true"
     )
+    ai_learning_block = (
+        build_ai_learning_init_block(course_scope or "") if ai_tutor else ""
+    )
     init_script = f"""#!/bin/bash
 set -e
 
@@ -514,6 +610,7 @@ if [ ! -f "$CODE_BIN" ]; then
     fi
 fi
 
+{ai_learning_block}
 # 3. Generate extensions.json for pre-installed extensions
 if [ -d "/root/.vscode-server/extensions" ] && command -v python3 &> /dev/null; then
     echo "Generating extensions.json for pre-installed extensions..."
@@ -770,6 +867,8 @@ async def create_instance(
     assignment_id: Optional[str] = Form(None),
     internet_allowed: bool = Form(True),
     shared_dir: bool = Form(True),
+    ai_tutor: bool = Form(False),
+    course_scope: Optional[str] = Form(None),
 ):
     """Create a VS Code Server instance for a student workspace."""
     extra_labels = {}
@@ -789,6 +888,8 @@ async def create_instance(
         app_label="vscode-server",
         extra_labels=extra_labels or None,
         shared_dir=shared_dir,
+        ai_tutor=ai_tutor,
+        course_scope=course_scope,
     )
 
 

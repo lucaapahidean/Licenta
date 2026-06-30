@@ -15,6 +15,11 @@ data:
   MINIO_ENDPOINT: "minio.minio.svc:9000"
   MINIO_SUBMISSIONS_BUCKET: "submissions"
   MINIO_SECURE: "false"
+  # AI Learning tutor: where workspace pods fetch the extension VSIX + reach the
+  # ADK agents, and the FIM model the injected settings use. The FIM base URL
+  # defaults to ${ADK_AGENTS_URL}/openai/v1 (the in-cluster proxy).
+  ADK_AGENTS_URL: "http://adk-agents-service.default.svc.cluster.local:80"
+  AI_LEARNING_MODEL: "gpt-4.1-mini"
 ---
 apiVersion: v1
 kind: ServiceAccount

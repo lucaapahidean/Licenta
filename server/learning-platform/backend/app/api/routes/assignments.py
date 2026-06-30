@@ -8,7 +8,8 @@ from sqlmodel import col, func, select
 
 from app.api.deps import CurrentUser, ProfessorUser, SessionDep
 from app.core import seb
-from app.services import vscode_manager
+from app.services import adk_agents, vscode_manager
+from app.services.adk_agents import ADKAgentsError
 from app.services.vscode_manager import VSCodeManagerError
 from app.models import (
     Assignment,
@@ -333,6 +334,71 @@ async def upload_seb_file(
     session.add(a)
     session.commit()
     return Message(message="SEB config uploaded")
+
+
+# ── AI tutor course materials (per-assignment PDF RAG corpus) ──
+
+@router.post("/{assignment_id}/course-materials", response_model=Message)
+async def upload_course_materials(
+    session: SessionDep,
+    current_user: ProfessorUser,
+    assignment_id: uuid.UUID,
+    file: UploadFile = File(...),
+) -> Any:
+    """Professor uploads a course-material archive (.zip/.tar.gz of PDFs, or a
+    single .pdf) for this assignment. It is forwarded to the ADK agents service,
+    which (re)builds the assignment-scoped RAG index the AI tutor's feedback
+    agent cites. Replaces any previously uploaded corpus for this assignment."""
+    a = session.get(Assignment, assignment_id)
+    if not a:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    _check_course_ownership(session, current_user, a.course_id)
+    if not a.vm_assignment_id:
+        raise HTTPException(
+            status_code=400, detail="Assignment not linked to vscode-manager"
+        )
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Empty file")
+    if len(content) > 200 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Archive too large (max 200MB)")
+
+    try:
+        stats = await adk_agents.ingest_course(
+            a.vm_assignment_id, content, file.filename or "course.zip"
+        )
+    except ADKAgentsError as e:
+        raise HTTPException(status_code=e.status_code, detail=f"adk-agents: {e.detail}")
+
+    a.course_materials_uploaded = True
+    session.add(a)
+    session.commit()
+    files = stats.get("files", stats.get("uploaded_pdfs", 0))
+    chunks = stats.get("chunks", 0)
+    return Message(
+        message=f"Course materials indexed: {files} PDF(s), {chunks} chunk(s)."
+    )
+
+
+@router.get("/{assignment_id}/course-materials")
+async def course_materials_status(
+    session: SessionDep,
+    current_user: ProfessorUser,
+    assignment_id: uuid.UUID,
+) -> Any:
+    """Professor-only: current AI-tutor RAG index stats for this assignment."""
+    a = session.get(Assignment, assignment_id)
+    if not a:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    _check_course_ownership(session, current_user, a.course_id)
+    if not a.vm_assignment_id:
+        return {"uploaded": a.course_materials_uploaded, "count": 0}
+    try:
+        status = await adk_agents.ingest_status(a.vm_assignment_id)
+    except ADKAgentsError:
+        status = {"count": 0}
+    return {"uploaded": a.course_materials_uploaded, **status}
 
 
 # ── Finish assignment (student exam lock-out) ─────────────────

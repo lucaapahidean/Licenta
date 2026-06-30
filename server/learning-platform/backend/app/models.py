@@ -312,6 +312,10 @@ class AssignmentBase(SQLModel):
     # in-app navigation is hidden so they cannot reach other assignments while
     # the exam is running. Defaults to False (no SEB requirement).
     seb_required: bool = Field(default=False)
+    # When True, student workspace pods for this assignment get the `ai-learning`
+    # Socratic tutor extension installed and configured at launch (pointed at the
+    # in-cluster ADK agents service). Defaults to False — opt-in per assignment.
+    ai_tutor_enabled: bool = Field(default=False)
 
 
 class AssignmentCreate(AssignmentBase):
@@ -329,6 +333,7 @@ class AssignmentUpdate(SQLModel):
     internet_allowed: bool | None = None
     shared_dir_allowed: bool | None = None
     seb_required: bool | None = None
+    ai_tutor_enabled: bool | None = None
     # Safe Exam Browser keys (professor-only). The Config Key and Browser Exam
     # Key(s) are copy-pasted from the SEB Config Tool and used to verify the
     # X-SafeExamBrowser-* request headers. Browser Exam Keys are newline-
@@ -358,6 +363,10 @@ class Assignment(AssignmentBase, table=True):
     deadline: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     pipeline_config: dict | None = Field(default=None, sa_column=Column(JSON))
     evaluation_uploaded: bool = Field(default=False)
+    # Whether the professor has uploaded a course-material archive for this
+    # assignment (the per-assignment PDF RAG corpus the AI tutor's feedback
+    # agent cites). Set by the course-materials upload route.
+    course_materials_uploaded: bool = Field(default=False)
     vm_assignment_id: str | None = Field(default=None, max_length=200)
     moss_config: dict | None = Field(default=None, sa_column=Column(JSON))
     moss_result: dict | None = Field(default=None, sa_column=Column(JSON))
@@ -384,6 +393,7 @@ class AssignmentPublic(AssignmentBase):
     status: AssignmentStatus
     deadline: datetime | None
     evaluation_uploaded: bool
+    course_materials_uploaded: bool = False
     created_at: datetime
     published_at: datetime | None
     # True when the requesting student has finished (locked themselves out of)

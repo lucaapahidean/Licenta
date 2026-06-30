@@ -1,0 +1,107 @@
+# AI Learning ADK agents service.
+#
+# Serves the planner/provocateur/feedback agents (Gemma 4 backend) plus the
+# per-assignment course-material ingest, the OpenAI FIM proxy, and the packaged
+# extension VSIX. Student workspace pods (and the platform backend) reach it
+# in-cluster at adk-agents-service. Image is built from the ai-learning repo
+# (agents/Dockerfile) — see ../build-adk-agents.sh.
+#
+# PREREQUISITES (operator):
+#   1. The cluster must be able to route to the Gemma vLLM endpoint
+#      (GEMMA_API_BASE, e.g. http://10.13.0.101:8003/v1) — via the host's VPN or
+#      a tunnel. See ../../ai-learning/GEMMA.md.
+#   2. Create the secret holding the OpenAI key (used for FIM proxy + PDF
+#      embeddings) before applying this manifest:
+#        kubectl create secret generic adk-agents-secrets \
+#          --from-literal=OPENAI_API_KEY=sk-... \
+#          --from-literal=GEMMA_API_KEY=EMPTY
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: adk-agents-config
+data:
+  # Gemma 4 vLLM endpoint (OpenAI-compatible). Set to wherever the cluster can
+  # reach the GPU node from GEMMA.md.
+  GEMMA_API_BASE: "http://10.13.0.101:8003/v1"
+  GEMMA_MODEL: "openai/google/gemma-4-31B-it"
+  GEMMA_ENABLE_THINKING: "false"
+  PLANNER_STRUCTURED_OUTPUT: "false"
+  # Upstream the FIM proxy forwards to (real key injected from the Secret).
+  OPENAI_API_BASE: "https://api.openai.com/v1"
+  # Course PDFs + Chroma index live on the mounted PVC.
+  COURSE_DIR: "/data/course"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: course-materials-pvc
+  labels:
+    app: adk-agents
+    component: course-materials
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+  # Uses the default storage class (local-path-provisioner)
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: adk-agents
+  labels:
+    app: adk-agents
+spec:
+  replicas: 1
+  # Single writer to the on-disk Chroma index + course PVC.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: adk-agents
+  template:
+    metadata:
+      labels:
+        app: adk-agents
+    spec:
+      containers:
+      - name: api
+        image: registry.k8s.local/adk-agents:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8000
+        envFrom:
+        - configMapRef:
+            name: adk-agents-config
+        env:
+        - name: OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: adk-agents-secrets
+              key: OPENAI_API_KEY
+        - name: GEMMA_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: adk-agents-secrets
+              key: GEMMA_API_KEY
+              optional: true
+        volumeMounts:
+        - name: course-materials
+          mountPath: /data/course
+      volumes:
+      - name: course-materials
+        persistentVolumeClaim:
+          claimName: course-materials-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: adk-agents-service
+spec:
+  selector:
+    app: adk-agents
+  ports:
+  - port: 80
+    targetPort: 8000
+  type: ClusterIP

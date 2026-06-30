@@ -8,7 +8,7 @@ from starlette.middleware.cors import CORSMiddleware
 
 from app.api.main import api_router
 from app.core.config import settings
-from app.services import vscode_manager
+from app.services import adk_agents, vscode_manager
 
 logging.basicConfig(
     level=logging.INFO,
@@ -27,12 +27,15 @@ if settings.SENTRY_DSN and settings.ENVIRONMENT != "local":
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Startup/shutdown: manage the shared httpx client to vscode-manager."""
+    """Startup/shutdown: manage the shared httpx clients to vscode-manager and
+    the ADK agents service."""
     vscode_manager.init_client()
-    logger.info("VS Code Manager client ready")
+    adk_agents.init_client()
+    logger.info("VS Code Manager + ADK Agents clients ready")
     yield
     await vscode_manager.close_client()
-    logger.info("VS Code Manager client closed")
+    await adk_agents.close_client()
+    logger.info("VS Code Manager + ADK Agents clients closed")
 
 
 app = FastAPI(

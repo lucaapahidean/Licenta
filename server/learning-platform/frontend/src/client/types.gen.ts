@@ -26,12 +26,15 @@ export type AssignmentPublic = {
     max_points?: number;
     internet_allowed?: boolean;
     shared_dir_allowed?: boolean;
+    seb_required?: boolean;
+    ai_tutor_enabled?: boolean;
     id: string;
     course_id: string;
     image_name: (string | null);
     status: AssignmentStatus;
     deadline: (string | null);
     evaluation_uploaded: boolean;
+    course_materials_uploaded?: boolean;
     created_at: string;
     published_at: (string | null);
 };
@@ -51,6 +54,7 @@ export type AssignmentUpdate = {
     image_name?: (string | null);
     internet_allowed?: (boolean | null);
     shared_dir_allowed?: (boolean | null);
+    ai_tutor_enabled?: (boolean | null);
 };
 
 export type Body_evaluations_upload_evaluation = {

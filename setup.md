@@ -541,7 +541,60 @@ kubectl patch deployment docker-registry -n registry --type='json' -p='[
 ]'
 ```
 
-## 4. Summary
+## 4. AI Learning tutor integration (optional)
+
+The `ai-learning` VS Code extension adds a Gemma-backed Socratic tutor that a
+professor can enable **per assignment**. The agents run as a single in-cluster
+`adk-agents` service; enabled assignments install the extension into each student
+workspace at launch and scope its course-material citations to that assignment.
+
+**Architecture:** student workspace pods reach the in-cluster `adk-agents`
+service for the planner/provocateur/feedback agents, the FIM code-fill (proxied,
+so the OpenAI key never enters a student pod and it works even when the
+assignment blocks internet egress), and to download the extension VSIX. The
+agents service reaches the Gemma vLLM endpoint from
+[`../ai-learning/GEMMA.md`](../ai-learning/GEMMA.md).
+
+### 4.1 Prerequisites
+
+1. **Gemma reachability** — the cluster (the k8s-server VM) must be able to reach
+   the Gemma endpoint (`GEMMA_API_BASE`, e.g. `http://10.13.0.101:8003/v1`), via
+   the VPN on the host or a tunnel. Set the address in
+   `k8s-manifests/adk-agents.yaml` (`adk-agents-config` ConfigMap).
+2. **OpenAI key secret** (FIM proxy + PDF embeddings):
+   ```bash
+   kubectl create secret generic adk-agents-secrets \
+     --from-literal=OPENAI_API_KEY=sk-... \
+     --from-literal=GEMMA_API_KEY=EMPTY
+   ```
+
+### 4.2 Build & deploy
+
+The image is built from the **sibling `ai-learning` repo** (its `agents/Dockerfile`
+also packages the extension VSIX). Clone it next to this repo, then:
+
+```bash
+cd server
+# builds registry.k8s.local/adk-agents:latest (override AI_LEARNING_DIR if needed)
+./build-adk-agents.sh
+# the vscode-manager ConfigMap now also carries ADK_AGENTS_URL / AI_LEARNING_MODEL:
+./build-vscode-manager.sh
+```
+
+Apply the backend DB migration (adds `ai_tutor_enabled` /
+`course_materials_uploaded` to assignments) the usual way (`alembic upgrade head`
+via the backend prestart).
+
+### 4.3 Per-assignment usage (professor)
+
+1. In the assignment's **Settings → Edit**, tick **Enable AI tutor**.
+2. Upload a course-material archive (`.zip`/`.tar.gz` of PDFs, or a single
+   `.pdf`) in the same dialog — it is forwarded to `adk-agents` and indexed under
+   the assignment's scope.
+3. Students who launch a workspace for that assignment get the tutor
+   pre-installed and configured.
+
+## 5. Summary
 
 ### Network Architecture
 
