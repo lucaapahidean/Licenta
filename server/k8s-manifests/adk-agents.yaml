@@ -13,11 +13,12 @@
 #      127.0.0.1:8003). Pods MUST use the Service DNS below, NOT 10.13.0.101
 #      directly (that is only reachable from k8s-cp). See vpn-tunnel-setup.md,
 #      ai-learning-setup.md, and ../../ai-learning/GEMMA.md.
-#   2. Create the secret holding the OpenAI key (used for FIM proxy + PDF
-#      embeddings) before applying this manifest:
+#   2. Create the secret holding the OpenAI key (FIM proxy + PDF embeddings) and
+#      the shared course token (gates the /ai-course ingress) before applying:
 #        kubectl create secret generic adk-agents-secrets \
 #          --from-literal=OPENAI_API_KEY=sk-... \
-#          --from-literal=GEMMA_API_KEY=EMPTY
+#          --from-literal=GEMMA_API_KEY=EMPTY \
+#          --from-literal=COURSE_ACCESS_TOKEN=$(openssl rand -hex 24)
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -90,6 +91,15 @@ spec:
             secretKeyRef:
               name: adk-agents-secrets
               key: GEMMA_API_KEY
+              optional: true
+        # Shared token gating the browser-facing /course routes. When set, the
+        # ingress path requires ?token=<this>. Leave unset only if you accept
+        # anonymous access to the ingested PDFs.
+        - name: COURSE_ACCESS_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: adk-agents-secrets
+              key: COURSE_ACCESS_TOKEN
               optional: true
         volumeMounts:
         - name: course-materials

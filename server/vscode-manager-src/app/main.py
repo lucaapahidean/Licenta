@@ -150,6 +150,10 @@ AI_LEARNING_FIM_BASE = os.environ.get(
 AI_LEARNING_COURSE_BASE = os.environ.get(
     "AI_LEARNING_COURSE_BASE", f"https://{BASE_DOMAIN}/ai-course"
 )
+# Shared token for the private course-PDF route (same value the adk-agents pod
+# enforces). Injected into the workspace so the browser can open a course
+# reference without an interactive login. Empty = no token (open access).
+AI_LEARNING_COURSE_TOKEN = os.environ.get("COURSE_ACCESS_TOKEN", "")
 
 
 def build_ai_learning_init_block(course_scope: str) -> str:
@@ -174,6 +178,7 @@ AIL_FIM_BASE="__AIL_FIM_BASE__"
 AIL_MODEL="__AIL_MODEL__"
 AIL_SCOPE="__AIL_SCOPE__"
 AIL_COURSE_BASE="__AIL_COURSE_BASE__"
+AIL_COURSE_TOKEN="__AIL_COURSE_TOKEN__"
 EXT_BASE="/root/.vscode-server/extensions"
 mkdir -p "$EXT_BASE"
 if command -v unzip >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 && \
@@ -195,7 +200,7 @@ if command -v unzip >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 && \
 
         # Merge aiLearning.* into the machine settings (keep the image's settings).
         mkdir -p /root/.vscode-server/data/Machine
-        AIL_ADK_URL="$AIL_ADK_URL" AIL_FIM_BASE="$AIL_FIM_BASE" AIL_MODEL="$AIL_MODEL" AIL_SCOPE="$AIL_SCOPE" AIL_COURSE_BASE="$AIL_COURSE_BASE" python3 - <<'PYEOF'
+        AIL_ADK_URL="$AIL_ADK_URL" AIL_FIM_BASE="$AIL_FIM_BASE" AIL_MODEL="$AIL_MODEL" AIL_SCOPE="$AIL_SCOPE" AIL_COURSE_BASE="$AIL_COURSE_BASE" AIL_COURSE_TOKEN="$AIL_COURSE_TOKEN" python3 - <<'PYEOF'
 import json, os
 p = "/root/.vscode-server/data/Machine/settings.json"
 try:
@@ -210,6 +215,7 @@ settings["aiLearning.baseUrl"] = os.environ["AIL_FIM_BASE"]
 settings["aiLearning.model"] = os.environ["AIL_MODEL"]
 settings["aiLearning.courseScope"] = os.environ["AIL_SCOPE"]
 settings["aiLearning.courseBaseUrl"] = os.environ["AIL_COURSE_BASE"]
+settings["aiLearning.courseToken"] = os.environ["AIL_COURSE_TOKEN"]
 settings["aiLearning.envFile"] = "/root/.ai-learning/.env"
 with open(p, "w") as f:
     json.dump(settings, f, indent=2)
@@ -229,6 +235,7 @@ fi
         .replace("__AIL_FIM_BASE__", AI_LEARNING_FIM_BASE)
         .replace("__AIL_MODEL__", AI_LEARNING_MODEL)
         .replace("__AIL_COURSE_BASE__", AI_LEARNING_COURSE_BASE)
+        .replace("__AIL_COURSE_TOKEN__", AI_LEARNING_COURSE_TOKEN)
         .replace("__AIL_SCOPE__", course_scope or "")
     )
 

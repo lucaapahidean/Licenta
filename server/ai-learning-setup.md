@@ -59,17 +59,25 @@ egress — the in-cluster service is always reachable. `scope` is the assignment
 ## 1. Create the OpenAI secret
 
 The `adk-agents` pod holds the only copy of the OpenAI key (used for the FIM
-proxy and for embedding course PDFs with `text-embedding-3-small`):
+proxy and for embedding course PDFs with `text-embedding-3-small`), plus the
+shared **course token** that keeps the browser-facing PDF route private:
 
 ```bash
 kubectl create secret generic adk-agents-secrets \
   --from-literal=OPENAI_API_KEY='sk-...' \
   --from-literal=GEMMA_API_KEY='EMPTY' \
+  --from-literal=COURSE_ACCESS_TOKEN="$(openssl rand -hex 24)" \
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-(`GEMMA_API_KEY` is `EMPTY` — vLLM is unauthenticated, but the OpenAI client
-requires a non-empty value.)
+- `GEMMA_API_KEY` is `EMPTY` — vLLM is unauthenticated, but the OpenAI client
+  requires a non-empty value.
+- `COURSE_ACCESS_TOKEN` gates the ingress `/ai-course` route: `adk-agents`
+  requires `?token=<this>` and the platform injects the same value into each
+  workspace, so students open course PDFs without a login while anonymous
+  requests get `403`. Omit it only if you accept public access to the PDFs.
+  Both `adk-agents` and `vscode-manager` read it from this secret, so redeploy
+  both after changing it.
 
 ---
 
