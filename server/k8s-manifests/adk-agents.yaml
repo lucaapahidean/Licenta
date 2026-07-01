@@ -110,3 +110,33 @@ spec:
   - port: 80
     targetPort: 8000
   type: ClusterIP
+---
+# Expose ONLY the course-PDF path to the browser, on the same host the student's
+# workspace is served from (so the browser already trusts its TLS). A cited
+# course reference opens as https://vscode.k8s.local/ai-course/<scope>/<file>#page=N
+# in a new tab — the browser renders the PDF natively. All other adk-agents
+# routes (/run, /openai proxy, /ingest, VSIX) stay in-cluster only.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: adk-agents-course-ingress
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: "/course/$2"
+    nginx.ingress.kubernetes.io/use-regex: "true"
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts:
+    - vscode.k8s.local
+    secretName: vscode-server-tls
+  rules:
+  - host: vscode.k8s.local
+    http:
+      paths:
+      - path: "/ai-course(/|$)(.*)"
+        pathType: ImplementationSpecific
+        backend:
+          service:
+            name: adk-agents-service
+            port:
+              number: 80

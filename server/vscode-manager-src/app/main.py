@@ -144,6 +144,12 @@ AI_LEARNING_MODEL = os.environ.get("AI_LEARNING_MODEL", "gpt-4.1-mini")
 AI_LEARNING_FIM_BASE = os.environ.get(
     "AI_LEARNING_FIM_BASE", f"{ADK_AGENTS_URL}/openai/v1"
 )
+# Browser-reachable base URL for the ingested course PDFs, exposed via the
+# nginx ingress (adk-agents.yaml → /ai-course on BASE_DOMAIN). Injected into the
+# workspace so clicking a course reference opens the PDF in a new browser tab.
+AI_LEARNING_COURSE_BASE = os.environ.get(
+    "AI_LEARNING_COURSE_BASE", f"https://{BASE_DOMAIN}/ai-course"
+)
 
 
 def build_ai_learning_init_block(course_scope: str) -> str:
@@ -167,6 +173,7 @@ AIL_ADK_URL="__AIL_ADK_URL__"
 AIL_FIM_BASE="__AIL_FIM_BASE__"
 AIL_MODEL="__AIL_MODEL__"
 AIL_SCOPE="__AIL_SCOPE__"
+AIL_COURSE_BASE="__AIL_COURSE_BASE__"
 EXT_BASE="/root/.vscode-server/extensions"
 mkdir -p "$EXT_BASE"
 if command -v unzip >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 && \
@@ -188,7 +195,7 @@ if command -v unzip >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 && \
 
         # Merge aiLearning.* into the machine settings (keep the image's settings).
         mkdir -p /root/.vscode-server/data/Machine
-        AIL_ADK_URL="$AIL_ADK_URL" AIL_FIM_BASE="$AIL_FIM_BASE" AIL_MODEL="$AIL_MODEL" AIL_SCOPE="$AIL_SCOPE" python3 - <<'PYEOF'
+        AIL_ADK_URL="$AIL_ADK_URL" AIL_FIM_BASE="$AIL_FIM_BASE" AIL_MODEL="$AIL_MODEL" AIL_SCOPE="$AIL_SCOPE" AIL_COURSE_BASE="$AIL_COURSE_BASE" python3 - <<'PYEOF'
 import json, os
 p = "/root/.vscode-server/data/Machine/settings.json"
 try:
@@ -202,6 +209,7 @@ settings["aiLearning.adkUrl"] = os.environ["AIL_ADK_URL"]
 settings["aiLearning.baseUrl"] = os.environ["AIL_FIM_BASE"]
 settings["aiLearning.model"] = os.environ["AIL_MODEL"]
 settings["aiLearning.courseScope"] = os.environ["AIL_SCOPE"]
+settings["aiLearning.courseBaseUrl"] = os.environ["AIL_COURSE_BASE"]
 settings["aiLearning.envFile"] = "/root/.ai-learning/.env"
 with open(p, "w") as f:
     json.dump(settings, f, indent=2)
@@ -220,6 +228,7 @@ fi
         .replace("__AIL_ADK_URL__", ADK_AGENTS_URL)
         .replace("__AIL_FIM_BASE__", AI_LEARNING_FIM_BASE)
         .replace("__AIL_MODEL__", AI_LEARNING_MODEL)
+        .replace("__AIL_COURSE_BASE__", AI_LEARNING_COURSE_BASE)
         .replace("__AIL_SCOPE__", course_scope or "")
     )
 
