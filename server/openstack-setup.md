@@ -254,7 +254,18 @@ sudo dnf install -y vim curl wget git htop bind-utils iptables iproute-tc \
                     buildah skopeo
 
 # /etc/hosts — every node resolves the others and the service hostnames.
-# Disable cloud-init's manage_etc_hosts FIRST so it doesn't wipe these on reboot.
+# These `.local` names have NO real DNS (CoreDNS forwards to 8.8.8.8), so this
+# file is the ONLY thing that resolves registry/vscode/platform.k8s.local on a
+# node. cloud-init must never touch it.
+#
+# The instance user-data set `manage_etc_hosts: true`, which makes cloud-init's
+# update_etc_hosts module rewrite /etc/hosts from a template on EVERY boot,
+# wiping the lines below. A `manage_etc_hosts: false` drop-in in cloud.cfg.d is
+# NOT enough — instance user-data outranks cloud.cfg.d in cloud-init's merge, so
+# `true` wins again on the next reboot and the file is regenerated. Instead,
+# remove the update_etc_hosts module entirely so cloud-init cannot manage the
+# file regardless of the manage_etc_hosts value.
+sudo sed -i '/^\s*-\s*update_etc_hosts\s*$/d' /etc/cloud/cloud.cfg
 sudo tee /etc/cloud/cloud.cfg.d/99-disable-hosts.cfg <<'EOF'
 manage_etc_hosts: false
 EOF
@@ -712,6 +723,7 @@ openstack --insecure keypair delete k8s-key
 | `EXTERNAL-IP` of ingress stuck on `<pending>`                        | MetalLB has no IPs from the pool to give — check `kubectl -n metallb-system get ipaddresspool default-pool`. |
 | Ingress IP shows but laptop can't reach it through the FIP           | `port_security_enabled` got flipped to `False`, or the allowed-address-pairs are missing on `k8s-w1`'s port. Re-run §1.5 for that port. |
 | Pod stuck in `ImagePullBackOff` from `registry.k8s.local`            | Cert not trusted on the node the pod landed on — re-run §6.1 there and `sudo systemctl restart crio`.     |
+| `registry.k8s.local: Temporary failure in name resolution` after a node reboot (buildah push, ImagePullBackOff) | cloud-init's `update_etc_hosts` regenerated `/etc/hosts` and dropped the static lines. Re-append the §2 `/etc/hosts` block, then make it stick: `sudo sed -i '/^\s*-\s*update_etc_hosts\s*$/d' /etc/cloud/cloud.cfg` on every node. |
 | CoreDNS pods `CrashLoopBackOff`                                      | Apply the `/etc/systemd/resolved.conf.d/stub-listener.conf` workaround from setup.md §2.7 on every node.   |
 | `kubeadm join` fails with "connection refused" on 6443               | Workers couldn't reach `k8s-cp:6443` — east-west SG rule from §1.3 missing.                                |
 | `platform-db` pod `Pending` forever                                  | Default StorageClass not set (`kubectl get sc`) — re-run §5.1.                                             |
