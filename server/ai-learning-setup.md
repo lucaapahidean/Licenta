@@ -124,17 +124,28 @@ If you applied the manifest manually instead of via the script:
 kubectl apply -f k8s-manifests/adk-agents.yaml
 ```
 
-Wait for it and smoke-test the routes from inside the cluster:
+Wait for it, then smoke-test. The simplest check execs into the pod itself (no
+image to pull — it already has `python3`):
 
 ```bash
 kubectl get pods -l app=adk-agents -w     # → Running
 
-kubectl run adkcheck --rm -it --image=curlimages/curl --restart=Never -- \
+kubectl exec deploy/adk-agents -- python3 -c \
+  "import urllib.request as u; print(u.urlopen('http://localhost:8000/list-apps').read().decode())"
+# → ["feedback","planner","provocateur"]
+```
+
+To also exercise the in-cluster Service path (CoreDNS + kube-proxy) from another
+pod, use a **fully-qualified** image — this cluster's CRI-O enforces short-name
+resolution, so `curlimages/curl` fails to pull; `docker.io/curlimages/curl:latest`
+works:
+
+```bash
+kubectl run adkcheck --rm -it --image=docker.io/curlimages/curl:latest --restart=Never -- \
   sh -c '
     curl -s http://adk-agents-service.default.svc.cluster.local/list-apps; echo;
     curl -s http://adk-agents-service.default.svc.cluster.local/ingest/probe/status; echo
   '
-# /list-apps → ["feedback","planner","provocateur"]
 ```
 
 Check the deployment logs if `/list-apps` is empty — a Gemma/tunnel problem
@@ -226,10 +237,10 @@ confirm `adk-agents-service` resolves from the pod and serves
 `/extension/ai-learning.vsix`.
 
 ### Course references missing from feedback
-Confirm the upload indexed something:
+Confirm the upload indexed something (exec into the pod — no image pull):
 ```bash
-kubectl run s --rm -it --image=curlimages/curl --restart=Never -- \
-  curl -s http://adk-agents-service.default.svc.cluster.local/ingest/<vm_assignment_id>/status
+kubectl exec deploy/adk-agents -- python3 -c \
+  "import urllib.request as u; print(u.urlopen('http://localhost:8000/ingest/<vm_assignment_id>/status').read().decode())"
 # → {"count": <chunks>, ...}
 ```
 `count: 0` means no PDF text was extracted (scanned/image-only PDFs don't
