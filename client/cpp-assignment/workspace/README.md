@@ -5,12 +5,34 @@ the exercise is **object-oriented design**: model accounts with a class
 hierarchy and use a **virtual method** so different account types apply interest
 differently (polymorphism).
 
-You must define at least:
+The class hierarchy is **already scaffolded** for you across several files — you
+only need to fill in two methods.
 
 - an abstract base class `Account` that owns the (encapsulated) balance and a
   **pure virtual** `applyInterest()`;
 - a `Checking` account whose interest policy does nothing;
 - a `Savings` account that adds **5% simple interest, floored to whole units**.
+
+## Provided files (`src/`)
+
+| File | What's there |
+|---|---|
+| `account.h` / `account.cpp` | the abstract base `Account` — getters, `deposit`, and **`withdraw` (TODO for you)** |
+| `checking.h` / `checking.cpp` | `Checking : Account` — `applyInterest()` fully written (the worked example) |
+| `savings.h` / `savings.cpp` | `Savings : Account` — **`applyInterest()` is a TODO for you** |
+| `bank.h` / `bank.cpp` | `Bank` owns the accounts (`unique_ptr`) and dispatches the commands |
+| `main.cpp` | the command-reading driver — already complete |
+
+### What to implement
+
+1. `Account::withdraw` in `account.cpp` — enforce "can't withdraw more than the
+   balance"; return whether it succeeded.
+2. `Savings::applyInterest` in `savings.cpp` — add 5% interest, floored.
+
+> Tip: this workspace ships with the **AI Learning** tutor. Put the cursor inside
+> a TODO and press `Ctrl+Shift+Space` for three Socratic variants + a probing
+> question. Add related files (e.g. `account.h`, `checking.cpp`) to the tutor's
+> **Context Files** view so its feedback can reference the rest of the hierarchy.
 
 ## Input Format
 
