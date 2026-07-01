@@ -130,8 +130,15 @@ async def create_instance(
     assignment_id: str | None = None,
     internet_allowed: bool = True,
     shared_dir: bool = True,
+    ai_tutor: bool = False,
+    course_scope: str | None = None,
 ) -> dict:
-    """POST /instances — Launch a VS Code Server instance."""
+    """POST /instances — Launch a VS Code Server instance.
+
+    `ai_tutor` installs + configures the `ai-learning` tutor extension in the
+    pod at launch; `course_scope` (the vm_assignment_id slug) scopes its
+    course-material RAG queries to this assignment.
+    """
     client = get_client()
     data = {
         "user_id": user_id,
@@ -139,9 +146,12 @@ async def create_instance(
         "storage_size": storage_size,
         "internet_allowed": "true" if internet_allowed else "false",
         "shared_dir": "true" if shared_dir else "false",
+        "ai_tutor": "true" if ai_tutor else "false",
     }
     if assignment_id:
         data["assignment_id"] = assignment_id
+    if course_scope:
+        data["course_scope"] = course_scope
     resp = await client.post("/instances", data=data)
     return _check_response(resp)
 

@@ -15,6 +15,11 @@ data:
   MINIO_ENDPOINT: "minio.minio.svc:9000"
   MINIO_SUBMISSIONS_BUCKET: "submissions"
   MINIO_SECURE: "false"
+  # AI Learning tutor: where workspace pods fetch the extension VSIX + reach the
+  # ADK agents, and the FIM model the injected settings use. The FIM base URL
+  # defaults to ${ADK_AGENTS_URL}/openai/v1 (the in-cluster proxy).
+  ADK_AGENTS_URL: "http://adk-agents-service.default.svc.cluster.local:80"
+  AI_LEARNING_MODEL: "gpt-4.1-mini"
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -91,6 +96,14 @@ spec:
             secretKeyRef:
               name: minio-submissions-creds
               key: SECRET
+              optional: true
+        # Same course token the adk-agents pod enforces — injected into each
+        # workspace so the browser can open a course reference without a login.
+        - name: COURSE_ACCESS_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: adk-agents-secrets
+              key: COURSE_ACCESS_TOKEN
               optional: true
         volumeMounts:
         - name: evaluations

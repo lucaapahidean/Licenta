@@ -1,0 +1,152 @@
+# AI Learning ADK agents service.
+#
+# Serves the planner/provocateur/feedback agents (Gemma 4 backend) plus the
+# per-assignment course-material ingest, the OpenAI FIM proxy, and the packaged
+# extension VSIX. Student workspace pods (and the platform backend) reach it
+# in-cluster at adk-agents-service. Image is built from the ai-learning repo
+# (agents/Dockerfile) — see ../build-adk-agents.sh.
+#
+# PREREQUISITES (operator):
+#   1. The cluster must be able to route to the Gemma vLLM endpoint. In this
+#      cluster that is the `forti-tunnel` ClusterIP Service (→ EndpointSlice →
+#      the ssh -L listener on k8s-cp 10.10.10.10:8003 → VPN → 10.13.0.101's
+#      127.0.0.1:8003). Pods MUST use the Service DNS below, NOT 10.13.0.101
+#      directly (that is only reachable from k8s-cp). See vpn-tunnel-setup.md,
+#      ai-learning-setup.md, and ../../ai-learning/GEMMA.md.
+#   2. Create the secret holding the OpenAI key (FIM proxy + PDF embeddings) and
+#      the shared course token (gates the /ai-course ingress) before applying:
+#        kubectl create secret generic adk-agents-secrets \
+#          --from-literal=OPENAI_API_KEY=sk-... \
+#          --from-literal=GEMMA_API_KEY=EMPTY \
+#          --from-literal=COURSE_ACCESS_TOKEN=$(openssl rand -hex 24)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: adk-agents-config
+data:
+  # Gemma 4 vLLM endpoint (OpenAI-compatible), reached in-cluster via the
+  # forti-tunnel Service (ClusterIP → k8s-cp 10.10.10.10:8003 ssh -L → VPN →
+  # 10.13.0.101 127.0.0.1:8003). Do NOT use 10.13.0.101 here — it is not
+  # routable from a worker pod.
+  GEMMA_API_BASE: "http://forti-tunnel.default.svc.cluster.local:8003/v1"
+  GEMMA_MODEL: "openai/google/gemma-4-31B-it"
+  GEMMA_ENABLE_THINKING: "false"
+  PLANNER_STRUCTURED_OUTPUT: "false"
+  # Upstream the FIM proxy forwards to (real key injected from the Secret).
+  OPENAI_API_BASE: "https://api.openai.com/v1"
+  # Course PDFs + Chroma index live on the mounted PVC.
+  COURSE_DIR: "/data/course"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: course-materials-pvc
+  labels:
+    app: adk-agents
+    component: course-materials
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+  # Uses the default storage class (local-path-provisioner)
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: adk-agents
+  labels:
+    app: adk-agents
+spec:
+  replicas: 1
+  # Single writer to the on-disk Chroma index + course PVC.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: adk-agents
+  template:
+    metadata:
+      labels:
+        app: adk-agents
+    spec:
+      containers:
+      - name: api
+        image: registry.k8s.local/adk-agents:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8000
+        envFrom:
+        - configMapRef:
+            name: adk-agents-config
+        env:
+        - name: OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: adk-agents-secrets
+              key: OPENAI_API_KEY
+        - name: GEMMA_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: adk-agents-secrets
+              key: GEMMA_API_KEY
+              optional: true
+        # Shared token gating the browser-facing /course routes. When set, the
+        # ingress path requires ?token=<this>. Leave unset only if you accept
+        # anonymous access to the ingested PDFs.
+        - name: COURSE_ACCESS_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: adk-agents-secrets
+              key: COURSE_ACCESS_TOKEN
+              optional: true
+        volumeMounts:
+        - name: course-materials
+          mountPath: /data/course
+      volumes:
+      - name: course-materials
+        persistentVolumeClaim:
+          claimName: course-materials-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: adk-agents-service
+spec:
+  selector:
+    app: adk-agents
+  ports:
+  - port: 80
+    targetPort: 8000
+  type: ClusterIP
+---
+# Expose ONLY the course-PDF path to the browser, on the same host the student's
+# workspace is served from (so the browser already trusts its TLS). A cited
+# course reference opens as https://vscode.k8s.local/ai-course/<scope>/<file>#page=N
+# in a new tab — the browser renders the PDF natively. All other adk-agents
+# routes (/run, /openai proxy, /ingest, VSIX) stay in-cluster only.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: adk-agents-course-ingress
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: "/course/$2"
+    nginx.ingress.kubernetes.io/use-regex: "true"
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts:
+    - vscode.k8s.local
+    secretName: vscode-server-tls
+  rules:
+  - host: vscode.k8s.local
+    http:
+      paths:
+      - path: "/ai-course(/|$)(.*)"
+        pathType: ImplementationSpecific
+        backend:
+          service:
+            name: adk-agents-service
+            port:
+              number: 80

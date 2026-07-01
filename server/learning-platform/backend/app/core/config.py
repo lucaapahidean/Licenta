@@ -96,6 +96,11 @@ class Settings(BaseSettings):
     VSCODE_MANAGER_URL: str = "http://vscode-manager-service.default.svc.cluster.local:80"
     VSCODE_EXTERNAL_DOMAIN: str = "vscode.k8s.local"
 
+    # ── AI Learning (ADK agents) Integration ───────────────
+    # In-cluster ADK agent server (planner/provocateur/feedback + course-material
+    # ingest). The platform forwards per-assignment course archives here.
+    ADK_AGENTS_URL: str = "http://adk-agents-service.default.svc.cluster.local:80"
+
     def _check_default_secret(self, var_name: str, value: str | None) -> None:
         if value == "changethis":
             message = (
