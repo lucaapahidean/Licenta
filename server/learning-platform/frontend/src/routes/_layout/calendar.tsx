@@ -96,7 +96,12 @@ function CalendarPage() {
   const today = new Date()
 
   const upcoming = [...events]
-    .filter((a: any) => new Date(a.deadline).getTime() >= Date.now())
+    .filter((a: any) => {
+      // Closed/archived assignments can't be submitted to, so they don't belong
+      // in an "upcoming" (actionable) list even if their deadline is in future.
+      const finished = a.status === "closed" || a.status === "archived"
+      return !finished && new Date(a.deadline).getTime() >= Date.now()
+    })
     .sort(
       (a: any, b: any) =>
         new Date(a.deadline).getTime() - new Date(b.deadline).getTime(),
@@ -195,8 +200,12 @@ function CalendarPage() {
                   <div className="flex flex-col gap-1">
                     {dayEvents.slice(0, 3).map((a: any) => {
                       const course = courseMap.get(a.course_id)
+                      // Closed/archived assignments are done — show them muted,
+                      // never in alarming "overdue" red.
+                      const finished =
+                        a.status === "closed" || a.status === "archived"
                       const overdue =
-                        new Date(a.deadline).getTime() < Date.now()
+                        !finished && new Date(a.deadline).getTime() < Date.now()
                       return (
                         <Link
                           key={a.id}
@@ -204,9 +213,11 @@ function CalendarPage() {
                           params={{ assignmentId: a.id }}
                           title={`${a.title}${course ? ` — ${course.code}` : ""}`}
                           className={`truncate rounded px-1.5 py-0.5 text-xs transition-colors ${
-                            overdue
-                              ? "bg-destructive/10 text-destructive hover:bg-destructive/20"
-                              : "bg-primary/10 text-primary hover:bg-primary/20"
+                            finished
+                              ? "bg-muted text-muted-foreground hover:bg-muted/80"
+                              : overdue
+                                ? "bg-destructive/10 text-destructive hover:bg-destructive/20"
+                                : "bg-primary/10 text-primary hover:bg-primary/20"
                           }`}
                         >
                           {a.title}
