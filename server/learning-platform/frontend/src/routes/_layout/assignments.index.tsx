@@ -38,7 +38,13 @@ function statusBadge(status: string) {
   return <Badge variant={s.variant}>{s.label}</Badge>
 }
 
-function DeadlineCell({ deadline }: { deadline: string | null }) {
+function DeadlineCell({
+  deadline,
+  status,
+}: {
+  deadline: string | null
+  status: string
+}) {
   if (!deadline) {
     return <span className="text-sm text-muted-foreground">No deadline</span>
   }
@@ -47,8 +53,14 @@ function DeadlineCell({ deadline }: { deadline: string | null }) {
   const hours = Math.floor(diff / (1000 * 60 * 60))
   const days = Math.floor(hours / 24)
 
+  // A closed/archived assignment can no longer be submitted to, so its deadline
+  // is history — never flag it as overdue or count down to it.
+  const finished = status === "closed" || status === "archived"
+
   let hint: React.ReactNode = null
-  if (diff < 0) {
+  if (finished) {
+    hint = null
+  } else if (diff < 0) {
     hint = (
       <span className="flex items-center gap-1 text-xs text-destructive">
         <AlertCircle className="h-3 w-3" />
@@ -73,7 +85,7 @@ function DeadlineCell({ deadline }: { deadline: string | null }) {
 
   return (
     <div className="flex flex-col">
-      <span className="text-sm">
+      <span className={`text-sm ${finished ? "text-muted-foreground" : ""}`}>
         {d.toLocaleDateString("en-US", {
           month: "short",
           day: "numeric",
@@ -169,7 +181,7 @@ function Assignments() {
                   </TableCell>
                   <TableCell>{statusBadge(a.status)}</TableCell>
                   <TableCell>
-                    <DeadlineCell deadline={a.deadline} />
+                    <DeadlineCell deadline={a.deadline} status={a.status} />
                   </TableCell>
                 </TableRow>
               )
