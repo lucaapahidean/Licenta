@@ -1428,7 +1428,7 @@ import urllib.request
 import urllib.error
 
 # Platform-internal images — hidden from ws-list, protected from ws-delete
-INTERNAL_IMAGES = {"vscode-manager", "devcontainer-builder", "alpine", "platform-backend", "platform-frontend", "moss-runner", "pod-firewall"}
+INTERNAL_IMAGES = {"vscode-manager", "devcontainer-builder", "alpine", "platform-backend", "platform-frontend", "moss-runner", "pod-firewall", "adk-agents"}
 
 def _registry_get(path: str):
     """Make a GET request to the internal Docker registry API."""
