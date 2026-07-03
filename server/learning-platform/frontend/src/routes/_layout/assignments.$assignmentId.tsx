@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { createFileRoute, useNavigate } from "@tanstack/react-router"
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
 import {
+  BookOpen,
   CheckCircle,
   ChevronDown,
   ChevronUp,
@@ -14,6 +15,7 @@ import {
   Send,
   ShieldCheck,
   Square,
+  Trash2,
   Upload,
   UsersRound,
   XCircle,
@@ -40,6 +42,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -124,6 +127,7 @@ function AssignmentDetail() {
   const { user } = useAuth()
   const { showSuccessToast, showErrorToast } = useCustomToast()
   const qc = useQueryClient()
+  const navigate = useNavigate()
 
   const isStudent = user?.role === "student"
   const isProfessor = user?.role === "professor" || user?.role === "admin"
@@ -144,6 +148,14 @@ function AssignmentDetail() {
         ? 5000
         : false
     },
+  })
+
+  // The course this assignment belongs to — shown as a breadcrumb so it's clear
+  // which course you're inside (an assignment is always reached under a course).
+  const { data: course } = useQuery({
+    queryKey: ["course", assignment?.course_id],
+    queryFn: () => apiJson(`/api/v1/courses/${assignment.course_id}`),
+    enabled: !!assignment?.course_id,
   })
 
   // A SEB-required assignment, opened as a student inside Safe Exam Browser, is
@@ -501,6 +513,18 @@ function AssignmentDetail() {
       {/* Header */}
       <div className="flex items-start justify-between">
         <div>
+          {course && (
+            <Link
+              to="/courses/$courseId"
+              params={{ courseId: assignment.course_id }}
+              className="mb-1 inline-flex w-fit items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              <span>
+                {course.code} &middot; {course.name}
+              </span>
+            </Link>
+          )}
           <h1 className="text-2xl font-bold tracking-tight">
             {assignment.title}
           </h1>
@@ -535,6 +559,18 @@ function AssignmentDetail() {
             <Button size="sm" onClick={() => setPublishOpen(true)}>
               Publish
             </Button>
+          )}
+          {isProfessor && assignment.status === "draft" && (
+            <DeleteAssignmentDialog
+              assignmentId={assignmentId}
+              title={assignment.title}
+              onDeleted={() =>
+                navigate({
+                  to: "/courses/$courseId",
+                  params: { courseId: assignment.course_id },
+                })
+              }
+            />
           )}
           {isProfessor && assignment.status === "published" && (
             <LoadingButton
@@ -1405,6 +1441,69 @@ function CustomDetails({
         <p className="text-xs text-destructive">{result.error}</p>
       )}
     </div>
+  )
+}
+
+// ── Delete Assignment Dialog (draft only) ─────────────────────
+
+function DeleteAssignmentDialog({
+  assignmentId,
+  title,
+  onDeleted,
+}: {
+  assignmentId: string
+  title: string
+  onDeleted: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const { showSuccessToast, showErrorToast } = useCustomToast()
+
+  const deleteMutation = useMutation({
+    mutationFn: () =>
+      apiJson(`/api/v1/assignments/${assignmentId}`, { method: "DELETE" }),
+    onSuccess: (data: any) => {
+      showSuccessToast(data?.message || "Assignment deleted")
+      setOpen(false)
+      onDeleted()
+    },
+    onError: (e: Error) => showErrorToast(e.message),
+  })
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button
+          size="sm"
+          variant="outline"
+          className="text-destructive hover:text-destructive"
+        >
+          <Trash2 className="mr-2 h-3.5 w-3.5" />
+          Delete
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Delete draft assignment?</DialogTitle>
+          <DialogDescription>
+            This will permanently delete{" "}
+            <span className="font-medium text-foreground">{title}</span>. Only
+            draft assignments can be deleted, and this action cannot be undone.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="outline">Cancel</Button>
+          </DialogClose>
+          <LoadingButton
+            variant="destructive"
+            onClick={() => deleteMutation.mutate()}
+            loading={deleteMutation.isPending}
+          >
+            Delete
+          </LoadingButton>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 
