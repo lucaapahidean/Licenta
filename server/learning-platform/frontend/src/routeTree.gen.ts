@@ -9,8 +9,8 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as SebQuitRouteImport } from './routes/seb-quit'
 import { Route as SignupRouteImport } from './routes/signup'
+import { Route as SebQuitRouteImport } from './routes/seb-quit'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as RecoverPasswordRouteImport } from './routes/recover-password'
 import { Route as LoginRouteImport } from './routes/login'
@@ -19,7 +19,9 @@ import { Route as LayoutIndexRouteImport } from './routes/_layout/index'
 import { Route as LayoutWorkspacesRouteImport } from './routes/_layout/workspaces'
 import { Route as LayoutSettingsRouteImport } from './routes/_layout/settings'
 import { Route as LayoutGroupsRouteImport } from './routes/_layout/groups'
+import { Route as LayoutGradesRouteImport } from './routes/_layout/grades'
 import { Route as LayoutCoursesRouteImport } from './routes/_layout/courses'
+import { Route as LayoutCalendarRouteImport } from './routes/_layout/calendar'
 import { Route as LayoutAssignmentsRouteImport } from './routes/_layout/assignments'
 import { Route as LayoutAdminRouteImport } from './routes/_layout/admin'
 import { Route as LayoutCoursesIndexRouteImport } from './routes/_layout/courses.index'
@@ -27,14 +29,14 @@ import { Route as LayoutAssignmentsIndexRouteImport } from './routes/_layout/ass
 import { Route as LayoutCoursesCourseIdRouteImport } from './routes/_layout/courses.$courseId'
 import { Route as LayoutAssignmentsAssignmentIdRouteImport } from './routes/_layout/assignments.$assignmentId'
 
-const SebQuitRoute = SebQuitRouteImport.update({
-  id: '/seb-quit',
-  path: '/seb-quit',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const SignupRoute = SignupRouteImport.update({
   id: '/signup',
   path: '/signup',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SebQuitRoute = SebQuitRouteImport.update({
+  id: '/seb-quit',
+  path: '/seb-quit',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
@@ -76,9 +78,19 @@ const LayoutGroupsRoute = LayoutGroupsRouteImport.update({
   path: '/groups',
   getParentRoute: () => LayoutRoute,
 } as any)
+const LayoutGradesRoute = LayoutGradesRouteImport.update({
+  id: '/grades',
+  path: '/grades',
+  getParentRoute: () => LayoutRoute,
+} as any)
 const LayoutCoursesRoute = LayoutCoursesRouteImport.update({
   id: '/courses',
   path: '/courses',
+  getParentRoute: () => LayoutRoute,
+} as any)
+const LayoutCalendarRoute = LayoutCalendarRouteImport.update({
+  id: '/calendar',
+  path: '/calendar',
   getParentRoute: () => LayoutRoute,
 } as any)
 const LayoutAssignmentsRoute = LayoutAssignmentsRouteImport.update({
@@ -122,7 +134,9 @@ export interface FileRoutesByFullPath {
   '/signup': typeof SignupRoute
   '/admin': typeof LayoutAdminRoute
   '/assignments': typeof LayoutAssignmentsRouteWithChildren
+  '/calendar': typeof LayoutCalendarRoute
   '/courses': typeof LayoutCoursesRouteWithChildren
+  '/grades': typeof LayoutGradesRoute
   '/groups': typeof LayoutGroupsRoute
   '/settings': typeof LayoutSettingsRoute
   '/workspaces': typeof LayoutWorkspacesRoute
@@ -138,6 +152,8 @@ export interface FileRoutesByTo {
   '/seb-quit': typeof SebQuitRoute
   '/signup': typeof SignupRoute
   '/admin': typeof LayoutAdminRoute
+  '/calendar': typeof LayoutCalendarRoute
+  '/grades': typeof LayoutGradesRoute
   '/groups': typeof LayoutGroupsRoute
   '/settings': typeof LayoutSettingsRoute
   '/workspaces': typeof LayoutWorkspacesRoute
@@ -157,7 +173,9 @@ export interface FileRoutesById {
   '/signup': typeof SignupRoute
   '/_layout/admin': typeof LayoutAdminRoute
   '/_layout/assignments': typeof LayoutAssignmentsRouteWithChildren
+  '/_layout/calendar': typeof LayoutCalendarRoute
   '/_layout/courses': typeof LayoutCoursesRouteWithChildren
+  '/_layout/grades': typeof LayoutGradesRoute
   '/_layout/groups': typeof LayoutGroupsRoute
   '/_layout/settings': typeof LayoutSettingsRoute
   '/_layout/workspaces': typeof LayoutWorkspacesRoute
@@ -178,7 +196,9 @@ export interface FileRouteTypes {
     | '/signup'
     | '/admin'
     | '/assignments'
+    | '/calendar'
     | '/courses'
+    | '/grades'
     | '/groups'
     | '/settings'
     | '/workspaces'
@@ -194,6 +214,8 @@ export interface FileRouteTypes {
     | '/seb-quit'
     | '/signup'
     | '/admin'
+    | '/calendar'
+    | '/grades'
     | '/groups'
     | '/settings'
     | '/workspaces'
@@ -212,7 +234,9 @@ export interface FileRouteTypes {
     | '/signup'
     | '/_layout/admin'
     | '/_layout/assignments'
+    | '/_layout/calendar'
     | '/_layout/courses'
+    | '/_layout/grades'
     | '/_layout/groups'
     | '/_layout/settings'
     | '/_layout/workspaces'
@@ -234,18 +258,18 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/seb-quit': {
-      id: '/seb-quit'
-      path: '/seb-quit'
-      fullPath: '/seb-quit'
-      preLoaderRoute: typeof SebQuitRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/signup': {
       id: '/signup'
       path: '/signup'
       fullPath: '/signup'
       preLoaderRoute: typeof SignupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/seb-quit': {
+      id: '/seb-quit'
+      path: '/seb-quit'
+      fullPath: '/seb-quit'
+      preLoaderRoute: typeof SebQuitRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/reset-password': {
@@ -304,11 +328,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LayoutGroupsRouteImport
       parentRoute: typeof LayoutRoute
     }
+    '/_layout/grades': {
+      id: '/_layout/grades'
+      path: '/grades'
+      fullPath: '/grades'
+      preLoaderRoute: typeof LayoutGradesRouteImport
+      parentRoute: typeof LayoutRoute
+    }
     '/_layout/courses': {
       id: '/_layout/courses'
       path: '/courses'
       fullPath: '/courses'
       preLoaderRoute: typeof LayoutCoursesRouteImport
+      parentRoute: typeof LayoutRoute
+    }
+    '/_layout/calendar': {
+      id: '/_layout/calendar'
+      path: '/calendar'
+      fullPath: '/calendar'
+      preLoaderRoute: typeof LayoutCalendarRouteImport
       parentRoute: typeof LayoutRoute
     }
     '/_layout/assignments': {
@@ -386,7 +424,9 @@ const LayoutCoursesRouteWithChildren = LayoutCoursesRoute._addFileChildren(
 interface LayoutRouteChildren {
   LayoutAdminRoute: typeof LayoutAdminRoute
   LayoutAssignmentsRoute: typeof LayoutAssignmentsRouteWithChildren
+  LayoutCalendarRoute: typeof LayoutCalendarRoute
   LayoutCoursesRoute: typeof LayoutCoursesRouteWithChildren
+  LayoutGradesRoute: typeof LayoutGradesRoute
   LayoutGroupsRoute: typeof LayoutGroupsRoute
   LayoutSettingsRoute: typeof LayoutSettingsRoute
   LayoutWorkspacesRoute: typeof LayoutWorkspacesRoute
@@ -396,7 +436,9 @@ interface LayoutRouteChildren {
 const LayoutRouteChildren: LayoutRouteChildren = {
   LayoutAdminRoute: LayoutAdminRoute,
   LayoutAssignmentsRoute: LayoutAssignmentsRouteWithChildren,
+  LayoutCalendarRoute: LayoutCalendarRoute,
   LayoutCoursesRoute: LayoutCoursesRouteWithChildren,
+  LayoutGradesRoute: LayoutGradesRoute,
   LayoutGroupsRoute: LayoutGroupsRoute,
   LayoutSettingsRoute: LayoutSettingsRoute,
   LayoutWorkspacesRoute: LayoutWorkspacesRoute,

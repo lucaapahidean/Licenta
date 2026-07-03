@@ -3,29 +3,29 @@ import { createFileRoute, Link } from "@tanstack/react-router"
 import { AlertCircle, CheckCircle, Clock } from "lucide-react"
 import { OpenAPI } from "@/client"
 import { Badge } from "@/components/ui/badge"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
-import useAuth from "@/hooks/useAuth"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 
 export const Route = createFileRoute("/_layout/assignments/")({
   component: Assignments,
 })
 
-async function fetchAssignments() {
-  const res = await fetch(`${OpenAPI.BASE}/api/v1/assignments/`, {
+const api = (path: string) =>
+  fetch(`${OpenAPI.BASE}${path}`, {
     headers: {
       Authorization: `Bearer ${localStorage.getItem("access_token")}`,
     },
+  }).then(async (r) => {
+    if (!r.ok) throw new Error("Request failed")
+    return r.json()
   })
-  if (!res.ok) throw new Error("Failed to fetch assignments")
-  return res.json()
-}
 
 function statusBadge(status: string) {
   const map: Record<string, { variant: any; label: string }> = {
@@ -38,43 +38,75 @@ function statusBadge(status: string) {
   return <Badge variant={s.variant}>{s.label}</Badge>
 }
 
-function deadlineText(deadline: string | null) {
-  if (!deadline) return null
+function DeadlineCell({ deadline }: { deadline: string | null }) {
+  if (!deadline) {
+    return <span className="text-sm text-muted-foreground">No deadline</span>
+  }
   const d = new Date(deadline)
-  const now = new Date()
-  const diff = d.getTime() - now.getTime()
+  const diff = d.getTime() - Date.now()
   const hours = Math.floor(diff / (1000 * 60 * 60))
   const days = Math.floor(hours / 24)
 
+  let hint: React.ReactNode = null
   if (diff < 0) {
-    return (
-      <span className="text-destructive text-xs flex items-center gap-1">
+    hint = (
+      <span className="flex items-center gap-1 text-xs text-destructive">
         <AlertCircle className="h-3 w-3" />
-        Deadline passed
+        Overdue
       </span>
     )
-  }
-  if (hours < 24) {
-    return (
-      <span className="text-orange-500 text-xs flex items-center gap-1">
+  } else if (hours < 24) {
+    hint = (
+      <span className="flex items-center gap-1 text-xs text-orange-500">
         <Clock className="h-3 w-3" />
-        {hours}h remaining
+        {hours}h left
+      </span>
+    )
+  } else {
+    hint = (
+      <span className="flex items-center gap-1 text-xs text-muted-foreground">
+        <Clock className="h-3 w-3" />
+        {days}d left
       </span>
     )
   }
+
   return (
-    <span className="text-muted-foreground text-xs flex items-center gap-1">
-      <Clock className="h-3 w-3" />
-      {days}d remaining
-    </span>
+    <div className="flex flex-col">
+      <span className="text-sm">
+        {d.toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+        })}
+      </span>
+      {hint}
+    </div>
   )
 }
 
 function Assignments() {
-  const { user } = useAuth()
   const { data, isLoading } = useQuery({
     queryKey: ["assignments"],
-    queryFn: fetchAssignments,
+    queryFn: () => api("/api/v1/assignments/"),
+  })
+  const { data: courses } = useQuery({
+    queryKey: ["courses"],
+    queryFn: () => api("/api/v1/courses/"),
+  })
+
+  const courseMap = new Map<string, any>(
+    (courses?.data ?? []).map((c: any) => [c.id, c]),
+  )
+
+  // Sort by deadline, soonest first; assignments without a deadline sink to
+  // the bottom of the list.
+  const rows = [...(data?.data ?? [])].sort((a: any, b: any) => {
+    if (a.deadline && b.deadline)
+      return new Date(a.deadline).getTime() - new Date(b.deadline).getTime()
+    if (a.deadline) return -1
+    if (b.deadline) return 1
+    return 0
   })
 
   return (
@@ -82,63 +114,68 @@ function Assignments() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Assignments</h1>
         <p className="text-muted-foreground">
-          {user?.role === "student"
-            ? "Your active assignments across all courses."
-            : "All assignments in your courses."}
+          Every assignment across your courses, sorted by deadline.
         </p>
       </div>
 
       {isLoading ? (
-        <div className="grid gap-4 md:grid-cols-2">
-          {[1, 2, 3, 4].map((i) => (
-            <Skeleton key={i} className="h-36 rounded-xl" />
-          ))}
-        </div>
-      ) : data?.data?.length === 0 ? (
-        <div className="text-center py-12 text-muted-foreground">
+        <Skeleton className="h-72 w-full rounded-xl" />
+      ) : rows.length === 0 ? (
+        <div className="py-12 text-center text-muted-foreground">
           No assignments available.
         </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
-          {data?.data?.map((a: any) => (
-            <Link
-              key={a.id}
-              to="/assignments/$assignmentId"
-              params={{ assignmentId: a.id }}
-            >
-              <Card className="hover:border-primary/50 transition-colors cursor-pointer">
-                <CardHeader className="pb-3">
-                  <div className="flex items-center justify-between">
-                    {statusBadge(a.status)}
-                    {deadlineText(a.deadline)}
-                  </div>
-                  <CardTitle className="text-lg mt-2">{a.title}</CardTitle>
-                  <CardDescription>
-                    {a.evaluation_uploaded ? (
-                      <>
-                        {a.max_points} points
-                        <span className="ml-2 inline-flex items-center gap-1 text-green-600">
-                          <CheckCircle className="h-3 w-3" /> Auto-graded
-                        </span>
-                      </>
-                    ) : (
-                      <span className="text-muted-foreground">
-                        No evaluation uploaded
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Assignment</TableHead>
+              <TableHead>Course</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Deadline</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((a: any) => {
+              const course = courseMap.get(a.course_id)
+              return (
+                <TableRow key={a.id} className="hover:bg-muted/50">
+                  <TableCell>
+                    <Link
+                      to="/assignments/$assignmentId"
+                      params={{ assignmentId: a.id }}
+                      className="font-medium hover:underline"
+                    >
+                      {a.title}
+                    </Link>
+                    {a.evaluation_uploaded && (
+                      <span className="mt-0.5 flex items-center gap-1 text-xs text-green-600">
+                        <CheckCircle className="h-3 w-3" />
+                        {a.max_points} pts · Auto-graded
                       </span>
                     )}
-                  </CardDescription>
-                </CardHeader>
-                {a.description && (
-                  <CardContent>
-                    <p className="text-sm text-muted-foreground line-clamp-2">
-                      {a.description}
-                    </p>
-                  </CardContent>
-                )}
-              </Card>
-            </Link>
-          ))}
-        </div>
+                  </TableCell>
+                  <TableCell>
+                    {course ? (
+                      <Link
+                        to="/courses/$courseId"
+                        params={{ courseId: a.course_id }}
+                        className="text-sm text-muted-foreground hover:text-foreground hover:underline"
+                      >
+                        {course.code}
+                      </Link>
+                    ) : (
+                      <span className="text-sm text-muted-foreground">—</span>
+                    )}
+                  </TableCell>
+                  <TableCell>{statusBadge(a.status)}</TableCell>
+                  <TableCell>
+                    <DeadlineCell deadline={a.deadline} />
+                  </TableCell>
+                </TableRow>
+              )
+            })}
+          </TableBody>
+        </Table>
       )}
     </div>
   )

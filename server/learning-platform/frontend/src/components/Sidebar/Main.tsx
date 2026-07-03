@@ -36,7 +36,16 @@ export function Main({ items }: MainProps) {
       <SidebarGroupContent>
         <SidebarMenu>
           {items.map((item) => {
-            const isActive = currentPath === item.path
+            // Highlight a nav item when the current route is that page *or* any
+            // page nested under it, so the parent section stays active while you
+            // drill into a course, an assignment, etc. (the sidebar reflects the
+            // page tree). The Dashboard ("/") is matched exactly — otherwise it
+            // would light up on every route.
+            const isActive =
+              item.path === "/"
+                ? currentPath === "/"
+                : currentPath === item.path ||
+                  currentPath.startsWith(`${item.path}/`)
 
             return (
               <SidebarMenuItem key={item.title}>

@@ -1,7 +1,9 @@
 import {
   BookOpen,
+  CalendarDays,
   ClipboardList,
   Container,
+  GraduationCap,
   Home,
   Lock,
   Users,
@@ -23,12 +25,16 @@ const studentItems: Item[] = [
   { icon: Home, title: "Dashboard", path: "/" },
   { icon: BookOpen, title: "Courses", path: "/courses" },
   { icon: ClipboardList, title: "Assignments", path: "/assignments" },
+  { icon: GraduationCap, title: "Grades", path: "/grades" },
+  { icon: CalendarDays, title: "Calendar", path: "/calendar" },
 ]
 
 const professorItems: Item[] = [
   { icon: Home, title: "Dashboard", path: "/" },
   { icon: BookOpen, title: "Courses", path: "/courses" },
   { icon: ClipboardList, title: "Assignments", path: "/assignments" },
+  { icon: GraduationCap, title: "Grades", path: "/grades" },
+  { icon: CalendarDays, title: "Calendar", path: "/calendar" },
   { icon: Container, title: "Workspaces", path: "/workspaces" },
 ]
 
@@ -36,6 +42,8 @@ const adminItems: Item[] = [
   { icon: Home, title: "Dashboard", path: "/" },
   { icon: BookOpen, title: "Courses", path: "/courses" },
   { icon: ClipboardList, title: "Assignments", path: "/assignments" },
+  { icon: GraduationCap, title: "Grades", path: "/grades" },
+  { icon: CalendarDays, title: "Calendar", path: "/calendar" },
   { icon: Container, title: "Workspaces", path: "/workspaces" },
   { icon: UsersRound, title: "Groups", path: "/groups" },
   { icon: Users, title: "Admin", path: "/admin" },
