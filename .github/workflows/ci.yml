@@ -104,7 +104,6 @@ jobs:
   backend-quality:
     name: Backend lint & type-check (report-only)
     runs-on: ubuntu-latest
-    continue-on-error: true
     defaults:
       run:
         working-directory: server/learning-platform/backend
@@ -122,13 +121,18 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
+      # Each check is a soft-fail (continue-on-error) so all three always run and
+      # report, without blocking the pipeline on the pre-existing legacy backlog.
       - name: Ruff (lint)
+        continue-on-error: true
         run: uv run ruff check app tests
 
       - name: Ruff (format check)
+        continue-on-error: true
         run: uv run ruff format --check app tests
 
       - name: Mypy (type check)
+        continue-on-error: true
         run: uv run mypy app
 
   # ────────────────────────────────────────────────────────────────
@@ -200,7 +204,6 @@ jobs:
   dependency-audit:
     name: Dependency audit (pip-audit) (report-only)
     runs-on: ubuntu-latest
-    continue-on-error: true
     defaults:
       run:
         working-directory: server/learning-platform/backend
@@ -217,7 +220,9 @@ jobs:
       - name: Export the resolved dependency set
         run: uv export --frozen --format requirements-txt --no-emit-project --no-dev -o requirements.ci.txt
 
+      # Soft-fail: dependency CVEs are tracked but do not block every push.
       - name: Audit dependencies for known CVEs
+        continue-on-error: true
         run: uvx pip-audit -r requirements.ci.txt
 
   # ────────────────────────────────────────────────────────────────
@@ -227,11 +232,11 @@ jobs:
   trivy:
     name: Trivy scan (report-only)
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
 
       - name: Trivy filesystem scan (vuln + misconfig + secret)
+        continue-on-error: true
         run: |
           docker run --rm -v "${{ github.workspace }}:/repo" aquasec/trivy:latest \
             fs --scanners vuln,misconfig,secret \
