@@ -85,14 +85,14 @@ jobs:
         run: |
           uv run coverage run -m pytest tests/ -v
           uv run coverage report
-          uv run coverage xml
+          uv run coverage html
 
-      - name: Upload coverage report
+      - name: Upload coverage HTML report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: backend-coverage
-          path: server/learning-platform/backend/coverage.xml
+          name: backend-coverage-report
+          path: server/learning-platform/backend/htmlcov/
           if-no-files-found: ignore
 
   # ────────────────────────────────────────────────────────────────
@@ -186,7 +186,8 @@ jobs:
       - name: Bandit — backend (blocking)
         run: |
           uvx bandit -r server/learning-platform/backend/app \
-            --severity-level medium --confidence-level medium
+            --severity-level medium --confidence-level medium \
+            -f json -o bandit-backend-report.json
 
       # Report-only: the vscode-manager service has un-triaged findings; surface
       # them without blocking until they are reviewed.
@@ -194,7 +195,17 @@ jobs:
         continue-on-error: true
         run: |
           uvx bandit -r server/vscode-manager-src/app \
-            --severity-level medium --confidence-level medium
+            --severity-level medium --confidence-level medium \
+            -f json -o bandit-vscode-manager-report.json
+
+      - name: Upload Bandit Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bandit-sast-reports
+          path: |
+            bandit-backend-report.json
+            bandit-vscode-manager-report.json
 
   # ────────────────────────────────────────────────────────────────
   #  Dependency vulnerability audit (report-only)
@@ -223,7 +234,14 @@ jobs:
       # Soft-fail: dependency CVEs are tracked but do not block every push.
       - name: Audit dependencies for known CVEs
         continue-on-error: true
-        run: uvx pip-audit -r requirements.ci.txt
+        run: uvx pip-audit -r requirements.ci.txt -f json -o dependency-audit.json
+
+      - name: Upload Dependency Audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pip-audit-report
+          path: server/learning-platform/backend/dependency-audit.json
 
   # ────────────────────────────────────────────────────────────────
   #  Filesystem / IaC vulnerability & misconfiguration scan (report-only)
@@ -241,7 +259,15 @@ jobs:
           docker run --rm -v "${{ github.workspace }}:/repo" aquasec/trivy:latest \
             fs --scanners vuln,misconfig,secret \
             --severity HIGH,CRITICAL --ignore-unfixed \
-            --exit-code 0 --no-progress /repo
+            --format json --output /repo/trivy-report.json \
+            --exit-code 0 /repo
+
+      - name: Upload Trivy Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-scan-report
+          path: trivy-report.json
 
   # ────────────────────────────────────────────────────────────────
   #  Secret scanning (blocking gate)
@@ -258,4 +284,12 @@ jobs:
         run: |
           docker run --rm -v "${{ github.workspace }}:/repo" ghcr.io/gitleaks/gitleaks:latest \
             detect --source=/repo --no-git --config=/repo/.gitleaks.toml \
-            --redact --verbose --exit-code 1
+            --report-path=/repo/gitleaks-report.json \
+            --redact --exit-code 1
+
+      - name: Upload Gitleaks Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitleaks-report
+          path: gitleaks-report.json
