@@ -209,8 +209,6 @@ jobs:
 
   # ────────────────────────────────────────────────────────────────
   #  Dependency vulnerability audit (report-only)
-  #  Dependency CVEs accumulate over time regardless of code changes, so this
-  #  reports without blocking. Review the output and bump versions as needed.
   # ────────────────────────────────────────────────────────────────
   dependency-audit:
     name: Dependency audit (pip-audit) (report-only)
@@ -231,17 +229,18 @@ jobs:
       - name: Export the resolved dependency set
         run: uv export --frozen --format requirements-txt --no-emit-project --no-dev -o requirements.ci.txt
 
-      # Soft-fail: dependency CVEs are tracked but do not block every push.
+      # Removed '-f json'. It will now default to the readable table format, 
+      # but save it into a text file.
       - name: Audit dependencies for known CVEs
         continue-on-error: true
-        run: uvx pip-audit -r requirements.ci.txt -f json -o dependency-audit.json
+        run: uvx pip-audit -r requirements.ci.txt -o dependency-audit-report.txt
 
       - name: Upload Dependency Audit
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: pip-audit-report
-          path: server/learning-platform/backend/dependency-audit.json
+          path: server/learning-platform/backend/dependency-audit-report.txt
 
   # ────────────────────────────────────────────────────────────────
   #  Filesystem / IaC vulnerability & misconfiguration scan (report-only)
