@@ -52,7 +52,8 @@ jobs:
     env:
       ENVIRONMENT: local
       PROJECT_NAME: Learning Platform CI
-      SECRET_KEY: ci-not-a-real-secret-key
+      # >= 32 bytes so PyJWT doesn't warn about a short HMAC key.
+      SECRET_KEY: ci-not-a-real-secret-key-0123456789abcdef
       POSTGRES_SERVER: localhost
       POSTGRES_PORT: "5432"
       POSTGRES_USER: postgres

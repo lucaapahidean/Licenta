@@ -151,3 +151,93 @@ def test_admin_can_delete_course(
         f"{COURSES_URL}{created['id']}", headers=superuser_token_headers
     )
     assert follow_up.status_code == 404
+
+
+def _enroll_student_in_course(
+    client: TestClient, db: Session, admin_headers: dict[str, str], course_id: str
+) -> "object":
+    """Create a group with one student and enroll it in the course."""
+    group = client.post(
+        f"{settings.API_V1_STR}/groups/",
+        headers=admin_headers,
+        json={"name": f"Group {random_lower_string()[:8]}"},
+    ).json()
+    student = create_random_user_with_role(client=client, db=db, role=UserRole.STUDENT)
+    client.post(
+        f"{settings.API_V1_STR}/groups/{group['id']}/members",
+        headers=admin_headers,
+        json={"student_ids": [str(student.user.id)]},
+    )
+    client.post(
+        f"{COURSES_URL}{course_id}/enrollments/",
+        headers=admin_headers,
+        json={"group_ids": [group["id"]]},
+    )
+    return student
+
+
+def test_admin_lists_all_courses(
+    client: TestClient, db: Session, superuser_token_headers: dict[str, str]
+) -> None:
+    professor = create_random_user_with_role(
+        client=client, db=db, role=UserRole.PROFESSOR
+    )
+    created = client.post(
+        COURSES_URL, headers=professor.headers, json=random_course_payload()
+    ).json()
+    response = client.get(COURSES_URL, headers=superuser_token_headers)
+    assert response.status_code == 200
+    assert created["id"] in {c["id"] for c in response.json()["data"]}
+
+
+def test_enrolled_student_can_view_course(
+    client: TestClient, db: Session, superuser_token_headers: dict[str, str]
+) -> None:
+    professor = create_random_user_with_role(
+        client=client, db=db, role=UserRole.PROFESSOR
+    )
+    course = client.post(
+        COURSES_URL, headers=professor.headers, json=random_course_payload()
+    ).json()
+    student = _enroll_student_in_course(
+        client, db, superuser_token_headers, course["id"]
+    )
+
+    got = client.get(f"{COURSES_URL}{course['id']}", headers=student.headers)
+    assert got.status_code == 200
+    listed = client.get(COURSES_URL, headers=student.headers)
+    assert course["id"] in {c["id"] for c in listed.json()["data"]}
+
+
+def test_unenrolled_student_cannot_view_course(client: TestClient, db: Session) -> None:
+    professor = create_random_user_with_role(
+        client=client, db=db, role=UserRole.PROFESSOR
+    )
+    course = client.post(
+        COURSES_URL, headers=professor.headers, json=random_course_payload()
+    ).json()
+    student = create_random_user_with_role(client=client, db=db, role=UserRole.STUDENT)
+    response = client.get(f"{COURSES_URL}{course['id']}", headers=student.headers)
+    assert response.status_code == 403
+
+
+def test_update_course_not_found(client: TestClient, db: Session) -> None:
+    professor = create_random_user_with_role(
+        client=client, db=db, role=UserRole.PROFESSOR
+    )
+    response = client.patch(
+        f"{COURSES_URL}{uuid.uuid4()}", headers=professor.headers, json={"name": "X"}
+    )
+    assert response.status_code == 404
+
+
+def test_update_course_forbidden_for_non_owner(client: TestClient, db: Session) -> None:
+    owner = create_random_user_with_role(client=client, db=db, role=UserRole.PROFESSOR)
+    other = create_random_user_with_role(client=client, db=db, role=UserRole.PROFESSOR)
+    created = client.post(
+        COURSES_URL, headers=owner.headers, json=random_course_payload()
+    ).json()
+    response = client.patch(
+        f"{COURSES_URL}{created['id']}", headers=other.headers, json={"name": "X"}
+    )
+    assert response.status_code == 403
