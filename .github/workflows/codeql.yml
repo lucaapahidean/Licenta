@@ -1,18 +1,24 @@
 name: CodeQL
 
-# GitHub's semantic SAST engine. Runs on push, on pull requests, and weekly.
-# Kept in a separate workflow because it publishes results to the repository's
-# "Security → Code scanning" tab.
+# GitHub's semantic SAST for the platform's two application languages
+# (Python and JavaScript/TypeScript).
 #
-# NOTE: uploading CodeQL results requires GitHub code scanning to be available
-# for the repository — free for public repositories, and for private
-# repositories only with GitHub Advanced Security. If neither applies, this
-# workflow's upload step will fail; that does not affect the checks in ci.yml.
+# IMPORTANT — where the results go:
+# CodeQL results are stored by GitHub "code scanning". That is free for PUBLIC
+# repositories, but for PRIVATE repositories it requires GitHub Advanced
+# Security (GHAS) — and GHAS is only available on organization accounts, not on
+# personal ones. On a private personal repo the analysis therefore has nowhere
+# to upload its results and the run fails with a configuration error.
+#
+# To keep the pipeline clean, the job below is GUARDED to run only when the
+# repository is public. While the repo is private it is skipped (no error).
+# Make the repository public — or move it to an organization with GHAS — to
+# activate it. Until then, the portable scanners in ci.yml (bandit, pip-audit,
+# Trivy, gitleaks) provide the static vulnerability analysis.
 on:
   push:
   pull_request:
-  schedule:
-    - cron: "27 3 * * 1" # Mondays, 03:27 UTC
+  workflow_dispatch:
 
 concurrency:
   group: codeql-${{ github.ref }}
@@ -21,6 +27,9 @@ concurrency:
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
+    # Skipped on private repositories, where code scanning is unavailable
+    # (see the note above). Runs automatically once the repo is public.
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     permissions:
       security-events: write
@@ -29,7 +38,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The platform's two application languages.
+        # Only the two application languages — restricting this is what stops
+        # CodeQL from trying (and failing) to build the C/C++ and Go samples
+        # under client/.
         language: [python, javascript-typescript]
 
     steps:
@@ -38,7 +49,7 @@ jobs:
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v3
         with:
-          language: ${{ matrix.language }}
+          languages: ${{ matrix.language }}
           queries: security-and-quality
 
       # Python and JS/TS are interpreted, so no build step is needed.

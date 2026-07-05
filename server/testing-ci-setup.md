@@ -128,14 +128,26 @@ Four complementary tools cover different classes of problem:
 
 ### CodeQL / code scanning availability
 
-Publishing CodeQL (and any SARIF) results to the Security tab requires GitHub
-**code scanning**, which is:
+Publishing CodeQL (and any SARIF) results to the **Security → Code scanning**
+tab requires GitHub **code scanning**, which is:
 
-- **free for public repositories**, and
-- available for **private** repositories only with **GitHub Advanced Security**.
+- **free for public repositories**, but
+- for **private** repositories requires **GitHub Advanced Security (GHAS)** —
+  and GHAS is only available on **organization** accounts, not personal ones.
 
-If neither applies, the CodeQL workflow's upload step will fail — but that is
-isolated in its own workflow and does not affect the checks in `ci.yml`.
+This repository is a **private personal** repo, so code scanning is currently
+unavailable and CodeQL would have nowhere to upload its results. To avoid a
+perpetually-failing run, the CodeQL job is **guarded** with
+`if: ${{ !github.event.repository.private }}` — it is skipped while the repo is
+private and starts running automatically once the repo is made **public** (or
+moved to an org with GHAS). Meanwhile the portable scanners in `ci.yml`
+(bandit, pip-audit, Trivy, gitleaks) provide the static vulnerability analysis
+and work regardless.
+
+> The `codeql.yml` matrix is intentionally limited to `python` and
+> `javascript-typescript`. Without that, CodeQL auto-detects every language in
+> the repo and tries to build the C/C++ and Go samples under `client/`, which
+> fails.
 
 ---
 
