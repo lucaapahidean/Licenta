@@ -27,7 +27,8 @@ def init_client() -> httpx.AsyncClient:
     _client = httpx.AsyncClient(
         base_url=base,
         timeout=httpx.Timeout(connect=10.0, read=120.0, write=60.0, pool=10.0),
-        verify=False,  # internal cluster traffic
+        # Internal cluster traffic over a private ClusterIP (no public TLS).
+        verify=False,  # nosec B501
     )
     logger.info(f"VS Code Manager client initialized: {base}")
     return _client

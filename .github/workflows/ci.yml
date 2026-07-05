@@ -1,0 +1,256 @@
+name: CI
+
+# Verification pipeline. Runs on every push and every pull request. It only
+# *checks* the code (tests, linting, security scanning) — it never deploys.
+# Deployment to the Kubernetes cluster is done manually (see
+# server/platform-setup.md).
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# A newer push on the same branch/PR cancels the older, still-running pipeline.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # ────────────────────────────────────────────────────────────────
+  #  Backend — unit + integration tests (blocking gate)
+  # ────────────────────────────────────────────────────────────────
+  backend-test:
+    name: Backend tests (unit + integration)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server/learning-platform/backend
+
+    # A throwaway PostgreSQL matching the version used in production
+    # (server/learning-platform/k8s-manifests/platform.yaml → postgres:16-alpine).
+    services:
+      db:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: app
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    # Throwaway configuration for the ephemeral CI database. These are NOT real
+    # secrets — the production values live in Kubernetes secrets. OS environment
+    # variables take precedence over the committed .env file, so the app talks
+    # to the CI Postgres above.
+    env:
+      ENVIRONMENT: local
+      PROJECT_NAME: Learning Platform CI
+      SECRET_KEY: ci-not-a-real-secret-key
+      POSTGRES_SERVER: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: app
+      FIRST_SUPERUSER: admin@example.com
+      FIRST_SUPERUSER_PASSWORD: ci-superuser-password
+      EMAIL_TEST_USER: test@example.com
+      UV_PYTHON: "3.11"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.9.26"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Wait for the database to be ready
+        run: uv run python app/backend_pre_start.py
+
+      - name: Apply database migrations
+        run: uv run alembic upgrade head
+
+      - name: Run tests with coverage
+        run: |
+          uv run coverage run -m pytest tests/ -v
+          uv run coverage report
+          uv run coverage xml
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: server/learning-platform/backend/coverage.xml
+          if-no-files-found: ignore
+
+  # ────────────────────────────────────────────────────────────────
+  #  Backend — style & type checks (report-only)
+  #  The existing codebase predates the pinned tool versions, so this is
+  #  informational for now. Remove `continue-on-error` to make it blocking
+  #  once the legacy findings are cleared.
+  # ────────────────────────────────────────────────────────────────
+  backend-quality:
+    name: Backend lint & type-check (report-only)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: server/learning-platform/backend
+    env:
+      UV_PYTHON: "3.11"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.9.26"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Ruff (lint)
+        run: uv run ruff check app tests
+
+      - name: Ruff (format check)
+        run: uv run ruff format --check app tests
+
+      - name: Mypy (type check)
+        run: uv run mypy app
+
+  # ────────────────────────────────────────────────────────────────
+  #  Frontend — type-check & production build (blocking gate)
+  #  Biome formatting is report-only for the same legacy reason as above.
+  # ────────────────────────────────────────────────────────────────
+  frontend:
+    name: Frontend type-check & build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server/learning-platform/frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.11"
+
+      - name: Install dependencies (bun workspace root)
+        working-directory: server/learning-platform
+        run: bun install --frozen-lockfile
+
+      - name: Biome (report-only)
+        continue-on-error: true
+        run: bunx biome ci --files-ignore-unknown=true ./src
+
+      - name: Type-check
+        run: bunx tsc -p tsconfig.build.json --noEmit
+
+      - name: Build
+        run: bun run build
+
+  # ────────────────────────────────────────────────────────────────
+  #  Static analysis — SAST on our own code (blocking gate)
+  # ────────────────────────────────────────────────────────────────
+  sast-bandit:
+    name: SAST (bandit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.9.26"
+
+      # Blocking: the backend is the in-scope component and its findings have
+      # been triaged (intentional internal-cluster TLS is marked with nosec).
+      - name: Bandit — backend (blocking)
+        run: |
+          uvx bandit -r server/learning-platform/backend/app \
+            --severity-level medium --confidence-level medium
+
+      # Report-only: the vscode-manager service has un-triaged findings; surface
+      # them without blocking until they are reviewed.
+      - name: Bandit — vscode-manager (report-only)
+        continue-on-error: true
+        run: |
+          uvx bandit -r server/vscode-manager-src/app \
+            --severity-level medium --confidence-level medium
+
+  # ────────────────────────────────────────────────────────────────
+  #  Dependency vulnerability audit (report-only)
+  #  Dependency CVEs accumulate over time regardless of code changes, so this
+  #  reports without blocking. Review the output and bump versions as needed.
+  # ────────────────────────────────────────────────────────────────
+  dependency-audit:
+    name: Dependency audit (pip-audit) (report-only)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: server/learning-platform/backend
+    env:
+      UV_PYTHON: "3.11"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.9.26"
+
+      - name: Export the resolved dependency set
+        run: uv export --frozen --format requirements-txt --no-emit-project --no-dev -o requirements.ci.txt
+
+      - name: Audit dependencies for known CVEs
+        run: uvx pip-audit -r requirements.ci.txt
+
+  # ────────────────────────────────────────────────────────────────
+  #  Filesystem / IaC vulnerability & misconfiguration scan (report-only)
+  #  Covers dependencies, Dockerfiles and the Kubernetes manifests.
+  # ────────────────────────────────────────────────────────────────
+  trivy:
+    name: Trivy scan (report-only)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Trivy filesystem scan (vuln + misconfig + secret)
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/repo" aquasec/trivy:latest \
+            fs --scanners vuln,misconfig,secret \
+            --severity HIGH,CRITICAL --ignore-unfixed \
+            --exit-code 0 --no-progress /repo
+
+  # ────────────────────────────────────────────────────────────────
+  #  Secret scanning (blocking gate)
+  # ────────────────────────────────────────────────────────────────
+  secret-scan:
+    name: Secret scanning (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Scan the current working tree (--no-git) so the gate reflects the state
+      # actually being pushed, rather than the entire commit history.
+      - name: Run gitleaks
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/repo" ghcr.io/gitleaks/gitleaks:latest \
+            detect --source=/repo --no-git --config=/repo/.gitleaks.toml \
+            --redact --verbose --exit-code 1

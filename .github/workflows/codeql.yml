@@ -1,0 +1,48 @@
+name: CodeQL
+
+# GitHub's semantic SAST engine. Runs on push, on pull requests, and weekly.
+# Kept in a separate workflow because it publishes results to the repository's
+# "Security → Code scanning" tab.
+#
+# NOTE: uploading CodeQL results requires GitHub code scanning to be available
+# for the repository — free for public repositories, and for private
+# repositories only with GitHub Advanced Security. If neither applies, this
+# workflow's upload step will fail; that does not affect the checks in ci.yml.
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "27 3 * * 1" # Mondays, 03:27 UTC
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # The platform's two application languages.
+        language: [python, javascript-typescript]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          language: ${{ matrix.language }}
+          queries: security-and-quality
+
+      # Python and JS/TS are interpreted, so no build step is needed.
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"

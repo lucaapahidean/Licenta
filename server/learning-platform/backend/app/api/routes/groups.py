@@ -181,6 +181,11 @@ def add_members(
             if existing.group_id == group_id:
                 continue  # already in this group
             session.delete(existing)
+            # Emit the DELETE before the INSERT below. Otherwise SQLAlchemy's
+            # unit of work orders the new membership's INSERT ahead of this
+            # DELETE and the `uq_student_one_group` unique constraint on
+            # student_id is violated when moving a student between groups.
+            session.flush()
 
         membership = StudentGroupMembership(
             student_id=sid, group_id=group_id
