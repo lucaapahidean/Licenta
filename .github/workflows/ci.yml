@@ -187,7 +187,7 @@ jobs:
         run: |
           uvx bandit -r server/learning-platform/backend/app \
             --severity-level medium --confidence-level medium \
-            -f json -o bandit-backend-report.json
+            -f txt -o bandit-backend-report.txt
 
       # Report-only: the vscode-manager service has un-triaged findings; surface
       # them without blocking until they are reviewed.
@@ -196,7 +196,7 @@ jobs:
         run: |
           uvx bandit -r server/vscode-manager-src/app \
             --severity-level medium --confidence-level medium \
-            -f json -o bandit-vscode-manager-report.json
+            -f txt -o bandit-vscode-manager-report.txt
 
       - name: Upload Bandit Reports
         if: always()
@@ -204,8 +204,8 @@ jobs:
         with:
           name: bandit-sast-reports
           path: |
-            bandit-backend-report.json
-            bandit-vscode-manager-report.json
+            bandit-backend-report.txt
+            bandit-vscode-manager-report.txt
 
   # ────────────────────────────────────────────────────────────────
   #  Dependency vulnerability audit (report-only)
@@ -258,7 +258,7 @@ jobs:
           docker run --rm -v "${{ github.workspace }}:/repo" aquasec/trivy:latest \
             fs --scanners vuln,misconfig,secret \
             --severity HIGH,CRITICAL --ignore-unfixed \
-            --format json --output /repo/trivy-report.json \
+            --format table --output /repo/trivy-report.txt \
             --exit-code 0 /repo
 
       - name: Upload Trivy Report
@@ -266,7 +266,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: trivy-scan-report
-          path: trivy-report.json
+          path: trivy-report.txt
 
   # ────────────────────────────────────────────────────────────────
   #  Secret scanning (blocking gate)
@@ -283,7 +283,7 @@ jobs:
         run: |
           docker run --rm -v "${{ github.workspace }}:/repo" ghcr.io/gitleaks/gitleaks:latest \
             detect --source=/repo --no-git --config=/repo/.gitleaks.toml \
-            --report-path=/repo/gitleaks-report.json \
+            --report-format=csv --report-path=/repo/gitleaks-report.csv \
             --redact --exit-code 1
 
       - name: Upload Gitleaks Report
@@ -291,4 +291,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: gitleaks-report
-          path: gitleaks-report.json
+          path: gitleaks-report.csv
