@@ -1,0 +1,24 @@
+# gitleaks configuration for the Licenta project.
+#
+# Starts from gitleaks' built-in ruleset and allowlists a few files that
+# intentionally contain placeholder / template values rather than live
+# production secrets. Anything outside these paths still fails the build.
+
+title = "Licenta gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = """
+Committed .env files and *.example templates hold non-production placeholder
+values. The real secrets are stored in Kubernetes secrets and injected at
+deploy time (see server/platform-setup.md), where they override these files.
+Recommendation: replace the committed .env files with .env.example and add
+.env to .gitignore.
+"""
+paths = [
+  '''server/learning-platform/\.env$''',
+  '''server/learning-platform/frontend/\.env$''',
+  '''.*\.example$''',
+]

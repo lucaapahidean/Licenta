@@ -28,7 +28,8 @@ def init_client() -> httpx.AsyncClient:
         base_url=base,
         # Ingestion embeds every PDF page via OpenAI — allow a long read timeout.
         timeout=httpx.Timeout(connect=10.0, read=300.0, write=120.0, pool=10.0),
-        verify=False,  # internal cluster traffic
+        # Internal cluster traffic over a private ClusterIP (no public TLS).
+        verify=False,  # nosec B501
     )
     logger.info(f"ADK Agents client initialized: {base}")
     return _client

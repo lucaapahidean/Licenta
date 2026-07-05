@@ -7,7 +7,7 @@ from sqlmodel import Session, delete
 from app.core.config import settings
 from app.core.db import engine, init_db
 from app.main import app
-from app.models import Item, User
+from app.models import SQLModel
 from tests.utils.user import authentication_token_from_email
 from tests.utils.utils import get_superuser_token_headers
 
@@ -17,10 +17,11 @@ def db() -> Generator[Session, None, None]:
     with Session(engine) as session:
         init_db(session)
         yield session
-        statement = delete(Item)
-        session.execute(statement)
-        statement = delete(User)
-        session.execute(statement)
+        # Wipe every table in reverse foreign-key order so the run leaves a
+        # clean database behind. Iterating over the metadata's sorted tables
+        # keeps this correct as new domain models are added.
+        for table in reversed(SQLModel.metadata.sorted_tables):
+            session.execute(delete(table))
         session.commit()
 
 
