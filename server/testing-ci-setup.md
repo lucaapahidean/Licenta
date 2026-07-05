@@ -15,29 +15,27 @@ code and reports back.
 | Workflow | File | Purpose |
 | --- | --- | --- |
 | CI | `.github/workflows/ci.yml` | Tests, build, lint, dependency & secret scanning |
-| CodeQL | `.github/workflows/codeql.yml` | GitHub's semantic SAST (Python + JS/TS) |
 
-Both trigger on `push`, `pull_request`, and can be started manually
-(`workflow_dispatch` / the weekly CodeQL schedule).
+Triggers on `push`, `pull_request`, and can be started manually (`workflow_dispatch`).
 
 ### Jobs in `ci.yml`
 
 | Job | What it does | Blocking? |
 | --- | --- | --- |
-| `backend-test` | Spins up PostgreSQL 16, applies migrations, runs the pytest suite with coverage | ✅ yes |
+| `backend-test` | Spins up PostgreSQL 16, runs the pytest suite. **Outputs:** HTML coverage artifact. | ✅ yes |
 | `backend-quality` | `ruff` lint + format check and `mypy` on the backend | ℹ️ report-only |
-| `frontend` | `tsc` type-check and production `vite` build (Biome is report-only) | ✅ yes (type-check + build) |
-| `sast-bandit` | Bandit SAST on the backend (blocking) and on vscode-manager (report-only) | ✅ yes (backend) |
-| `dependency-audit` | `pip-audit` against the resolved dependency set | ℹ️ report-only |
-| `trivy` | Filesystem scan: dependencies, Dockerfiles, Kubernetes manifests, secrets | ℹ️ report-only |
-| `secret-scan` | `gitleaks` secret scan across the git history | ✅ yes |
+| `frontend` | `tsc` type-check and production `bun` build (Biome is report-only) | ✅ yes (type-check + build) |
+| `sast-bandit` | Bandit SAST on the backend (blocking) and on vscode-manager (report-only). **Outputs:** TXT artifacts. | ✅ yes (backend) |
+| `dependency-audit` | `pip-audit` against the resolved dependency set. **Outputs:** TXT artifact. | ℹ️ report-only |
+| `trivy` | Filesystem scan: dependencies, Dockerfiles, Kubernetes manifests. **Outputs:** TXT artifact. | ℹ️ report-only |
+| `secret-scan` | `gitleaks` secret scan across the git history. **Outputs:** CSV artifact. | ✅ yes |
 
 **Why some jobs are report-only.** The pre-existing code was written before the
 pinned tool versions used here, so `ruff`/`mypy`/Biome currently report a large
 backlog of style/type findings that are unrelated to any single change.
 Likewise, dependency CVEs accumulate over time no matter what you push. Blocking
 every push on that backlog would be noise, so those jobs run in **report-only**
-mode (`continue-on-error: true`) — they still show their output, they just don't
+mode (`continue-on-error: true`) — they still run, but they don't
 fail the pipeline. The gates that protect correctness and *your own* code
 (tests, type-check/build, bandit-on-backend, secret scanning) are blocking.
 
@@ -105,6 +103,8 @@ uv sync
 uv run alembic upgrade head
 uv run coverage run -m pytest tests/
 uv run coverage report
+uv run coverage html  # Generates the browsable HTML report in htmlcov/
+
 ```
 
 ---
@@ -113,41 +113,25 @@ uv run coverage report
 
 Four complementary tools cover different classes of problem:
 
-- **Bandit** — SAST for Python. Finds insecure code patterns in *our* source
-  (e.g. disabled TLS verification, unsafe subprocess use). The two intentional
-  `verify=False` calls on internal cluster traffic are marked `# nosec B501`, so
-  bandit stays meaningful and only fails on *new* issues.
-- **pip-audit** — matches the resolved Python dependencies against the PyPI
-  advisory database (known CVEs).
-- **Trivy** — a broad filesystem scan: dependency CVEs, plus **misconfigurations**
-  in the Dockerfiles and the Kubernetes manifests, plus a secret scan.
-- **CodeQL** — GitHub's semantic analysis engine, run over Python and
-  JavaScript/TypeScript with the `security-and-quality` query pack. Results
-  appear under the repo's **Security → Code scanning** tab.
-- **gitleaks** — scans the whole git history for committed secrets.
+* **Bandit** — SAST for Python. Finds insecure code patterns in *our* source
+(e.g. disabled TLS verification, unsafe subprocess use). The two intentional
+`verify=False` calls on internal cluster traffic are marked `# nosec B501`, so
+bandit stays meaningful and only fails on *new* issues.
+* **pip-audit** — matches the resolved Python dependencies against the PyPI
+advisory database (known CVEs).
+* **Trivy** — a broad filesystem scan: dependency CVEs, plus **misconfigurations**
+in the Dockerfiles and the Kubernetes manifests, plus a secret scan.
+* **gitleaks** — scans the whole git history for committed secrets.
 
-### CodeQL / code scanning availability
+### Viewing the Reports
 
-Publishing CodeQL (and any SARIF) results to the **Security → Code scanning**
-tab requires GitHub **code scanning**, which is:
+Because reading thousands of lines of security logs in the GitHub Actions terminal is a poor developer experience, the pipeline exports the results of these tools as formatted text and CSV files (and HTML for test coverage).
 
-- **free for public repositories**, but
-- for **private** repositories requires **GitHub Advanced Security (GHAS)** —
-  and GHAS is only available on **organization** accounts, not personal ones.
+To view them:
 
-This repository is a **private personal** repo, so code scanning is currently
-unavailable and CodeQL would have nowhere to upload its results. To avoid a
-perpetually-failing run, the CodeQL job is **guarded** with
-`if: ${{ !github.event.repository.private }}` — it is skipped while the repo is
-private and starts running automatically once the repo is made **public** (or
-moved to an org with GHAS). Meanwhile the portable scanners in `ci.yml`
-(bandit, pip-audit, Trivy, gitleaks) provide the static vulnerability analysis
-and work regardless.
-
-> The `codeql.yml` matrix is intentionally limited to `python` and
-> `javascript-typescript`. Without that, CodeQL auto-detects every language in
-> the repo and tries to build the C/C++ and Go samples under `client/`, which
-> fails.
+1. Go to the **Actions** tab in GitHub.
+2. Click on the workflow run you want to inspect.
+3. Scroll down to the **Artifacts** section at the bottom of the summary page to download the `.zip` containing the reports.
 
 ---
 
@@ -156,23 +140,22 @@ and work regardless.
 The pipeline already highlights a few pre-existing issues worth following up:
 
 1. **Committed credentials.** `server/learning-platform/.env` contains
-   placeholder credentials (including a `SECRET_KEY`). Production overrides these
-   with Kubernetes secrets, so they are not the live values, but committing them
-   is still poor hygiene. Recommended: replace with a `.env.example`, add `.env`
-   to `.gitignore`, and rotate the values. These example files are allow-listed
-   in `.gitleaks.toml` so the scan stays green; remove the allow-list entry once
-   the files are gone.
+placeholder credentials (including a `SECRET_KEY`). Production overrides these
+with Kubernetes secrets, so they are not the live values, but committing them
+is still poor hygiene. Recommended: replace with a `.env.example`, add `.env`
+to `.gitignore`, and rotate the values. These example files are allow-listed
+in `.gitleaks.toml` so the scan stays green; remove the allow-list entry once
+the files are gone.
 2. **Dependency CVEs.** `pip-audit`/Trivy report several advisories against the
-   resolved dependency versions. Review and bump where a fixed version exists.
-3. **vscode-manager bandit findings.** Reported in report-only mode; triage and
-   either fix or annotate with `# nosec` + justification.
+resolved dependency versions. Review the downloaded artifact and bump where a fixed version exists.
+3. **vscode-manager bandit findings.** Reported in report-only mode; triage the text artifact and either fix or annotate with `# nosec` + justification.
 
 ---
 
 ## 5. Notes
 
-- Dependencies are installed reproducibly with `uv sync --frozen` against the
-  committed `server/learning-platform/uv.lock` (a uv workspace whose one member
-  is `backend`).
-- The `backend-test` job's environment variables are **throwaway CI values** for
-  an ephemeral database — not secrets.
+* Dependencies are installed reproducibly with `uv sync --frozen` against the
+committed `server/learning-platform/uv.lock` (a uv workspace whose one member
+is `backend`).
+* The `backend-test` job's environment variables are **throwaway CI values** for
+an ephemeral database — not secrets.
