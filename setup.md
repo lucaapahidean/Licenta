@@ -1,5 +1,7 @@
 # Two-VM Setup Guide: Kubernetes Registry Server & Client
 
+## Note: This setup guide is outdated (was first used for local development using VMM and has been preceded by the openstack guide located in the server directory, as well as the more detailed guides - .md files - in the same directory)
+
 **Table of Contents**
 1. Virtual Network Configuration
 2. Fedora K8s Server Setup (Kubernetes Cluster + Registry)
