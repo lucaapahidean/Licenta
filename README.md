@@ -59,7 +59,7 @@ examinare securizată, un tutore bazat pe inteligență artificială și un subs
 
 ## Caracteristici principale
 
-| | Caracteristică | Descriere |
+| Caracteristică | Descriere |
 |---|---|
 | **Accesibilitate multi-platformă** | Medii de dezvoltare complet funcționale în *browser*, fără nicio instalare locală. |
 | **Medii reproductibile (DevContainer)** | Profesorul definește mediul printr-un `Dockerfile` și un `devcontainer.json`; imaginea rezultată este identică pentru toți studenții. |
