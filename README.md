@@ -2,11 +2,9 @@
 
 # Sistem Informatic Integrat pentru Managementul Învățării și al Evaluării în Activitățile Didactice Universitare
 
-**O platformă web *cloud-native*, nativă pentru Kubernetes, care reunește furnizarea la cerere de medii de dezvoltare containerizate cu evaluarea automată și reproductibilă a temelor de programare.**
+**O platformă web *cloud-native*, nativă pentru Kubernetes, care reunește furnizarea la cerere de medii de dezvoltare containerizate cu evaluarea automată a temelor de programare.**
 
 *Academia Tehnică Militară „Ferdinand I” · Facultatea de Sisteme Informatice și Securitate Cibernetică*
-
-`Kubernetes` · `DevContainer` · `FastAPI` · `React` · `VS Code Server` · `Evaluare automată` · `MOSS` · `Safe Exam Browser` · `Inteligență artificială`
 
 </div>
 
@@ -41,47 +39,38 @@ scalabil și consecvent în cadrul disciplinelor de programare, în special la c
 cu număr mare de studenți, unde eterogenitatea mediilor de dezvoltare locale și evaluarea
 manuală afectează echitatea și eficiența.
 
-Acest proiect propune arhitectura și prototipul unei **platforme web integrate, native pentru
-Kubernetes**, care pune la dispoziția studenților medii de programare standardizate, accesibile
-din *browser*, și susține evaluarea automată și reproductibilă a temelor. Sistemul folosește
+Acest proiect propune arhitectura și prototipul unei **platforme web integrate**
+care pune la dispoziția studenților medii de programare standardizate, accesibile
+din *browser*, și susține evaluarea automată a temelor. Sistemul folosește
 Kubernetes pentru a crea, la cerere, instanțe Visual Studio Code izolate, definite de profesori
 prin specificația **DevContainer**, și un microserviciu de gestiune dedicat, care supraveghează
 întregul ciclu de viață al acestor medii: construiește imaginile de container, le stochează
-într-un registru privat și provizionează instanțe individuale cu credențiale de acces unice.
+într-un registru privat și furnizează instanțe individuale cu credențiale de acces unice.
 
 Modulul de evaluare automată permite profesorilor să definească fluxuri de evaluare pe mai
 multe etape — compilare, suite de teste cu punctare proporțională, analiză statică și scripturi
 personalizate — executate în sarcini Kubernetes efemere și izolate, construite din **aceeași
-imagine folosită la dezvoltare**, garantând astfel reproductibilitatea și echitatea. În jurul
+imagine folosită de student pentru rezolvarea temei**. În jurul
 acestui nucleu, platforma integrează detectarea plagiatului în codul sursă, un mecanism de
-examinare securizată, un tutore socratic bazat pe inteligență artificială și un subsistem de
+examinare securizată, un tutore bazat pe inteligență artificială și un subsistem de
 *backup* și recuperare.
-
-<div align="center">
-  <img src="img/flux-conceptual.png" alt="Fluxul conceptual al platformei" width="88%">
-  <p><em>Fluxul conceptual al platformei: profesorul definește mediul și pachetul de evaluare, studentul rezolvă tema într-un mediu izolat accesibil din <em>browser</em>, iar soluția este evaluată automat pe aceeași imagine de container.</em></p>
-</div>
-
-> **Validare experimentală.** Pe un *cluster* OpenStack cu trei noduri, sistemul provizionează
-> **treizeci de medii în mai puțin de un minut**, fără niciun eșec și cu o utilizare redusă a
-> resurselor (sub 15 % din procesor și sub 10 % din memoria alocată).
 
 ---
 
 ## Caracteristici principale
 
 | | Caracteristică | Descriere |
-|---|---|---|
-| 🖥️ | **Accesibilitate multi-platformă** | Medii de dezvoltare complet funcționale în *browser*, fără nicio instalare locală. |
-| 📦 | **Medii reproductibile (DevContainer)** | Profesorul definește mediul printr-un `Dockerfile` și un `devcontainer.json`; imaginea rezultată este identică pentru toți studenții. |
-| ⚖️ | **Echitate dev = eval** | Evaluarea rulează pe **exact aceeași imagine** de container folosită la dezvoltare, eliminând disputele de notare. |
-| 🧪 | **Evaluare automată pe etape** | Flux configurabil: compilare, suită de teste cu punctare proporțională, analiză statică și etape personalizate. |
-| 🔍 | **Detectarea plagiatului** | Modul dedicat bazat pe serviciul MOSS (*Measure Of Software Similarity*). |
-| 🔒 | **Examinare securizată** | Integrare cu Safe Exam Browser (SEB) și control al ieșirii din rețea (*egress*) per temă. |
-| 🤖 | **Tutore socratic cu IA** | Extensie VS Code cu trei variante de completare, provocări pedagogice și feedback ancorat în materialele cursului (RAG). |
-| 🗄️ | **Fiabilitate și persistență** | Subsistem de *backup* și recuperare (Velero, MinIO, *rclone*, Amazon S3). |
-| ☸️ | **Scalabilitate orizontală** | Fiecare mediu și fiecare evaluare este o resursă Kubernetes standard, distribuibilă pe oricâte noduri. |
-| 🔁 | **Portabilitate** | Se bazează exclusiv pe primitive standard ale Kubernetes, fără definiții de resurse personalizate. |
+|---|---|
+| **Accesibilitate multi-platformă** | Medii de dezvoltare complet funcționale în *browser*, fără nicio instalare locală. |
+| **Medii reproductibile (DevContainer)** | Profesorul definește mediul printr-un `Dockerfile` și un `devcontainer.json`; imaginea rezultată este identică pentru toți studenții. |
+| **Echitate dev = eval** | Evaluarea rulează pe **exact aceeași imagine** de container folosită la dezvoltare, eliminând disputele de notare. |
+| **Evaluare automată pe etape** | Flux configurabil: compilare, suită de teste cu punctare proporțională, analiză statică și etape personalizate. |
+| **Detectarea plagiatului** | Modul dedicat bazat pe serviciul MOSS (*Measure Of Software Similarity*). |
+| **Examinare securizată** | Integrare cu Safe Exam Browser (SEB) și control al ieșirii din rețea (*egress*) per temă. |
+| **Tutore bazat pe IA** | Extensie VS Code cu trei variante de completare, provocări pedagogice și feedback ancorat în materialele cursului (RAG). |
+| **Fiabilitate și persistență** | Subsistem de *backup* și recuperare (Velero, MinIO, *rclone*, Amazon S3). |
+| **Scalabilitate orizontală** | Fiecare mediu și fiecare evaluare este o resursă Kubernetes standard, distribuibilă pe oricâte noduri. |
+| **Portabilitate** | Se bazează exclusiv pe primitive standard ale Kubernetes, fără definiții de resurse personalizate. |
 
 ---
 
@@ -424,5 +413,3 @@ Cibernetică — București, 2026.*
 
 Acest proiect este distribuit sub licența **MIT**. Consultați fișierul [`LICENSE`](LICENSE) pentru
 textul integral.
-
-Copyright © 2026 Luca Apahidean și Ștefania Niță.
